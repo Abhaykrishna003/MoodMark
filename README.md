@@ -6,6 +6,43 @@ MoodMark is a premium, futuristic offline music player and personal musical memo
 
 ---
 
+## 📸 App Screenshots
+
+<div align="center">
+  <table>
+    <tr>
+      <td align="center" width="33%">
+        <b>Home Dashboard</b><br/><br/>
+        <img src="docs/screenshots/moodmark-home.jpg" width="220" alt="Home Dashboard"/>
+      </td>
+      <td align="center" width="33%">
+        <b>Music Library</b><br/><br/>
+        <img src="docs/screenshots/moodmark-library.jpg" width="220" alt="Music Library"/>
+      </td>
+      <td align="center" width="33%">
+        <b>Now Playing</b><br/><br/>
+        <img src="docs/screenshots/moodmark-now-playing.jpg" width="220" alt="Now Playing"/>
+      </td>
+    </tr>
+    <tr>
+      <td align="center" width="33%">
+        <b>Playlist Management</b><br/><br/>
+        <img src="docs/screenshots/moodmark-playlist.jpg" width="220" alt="Playlist Management"/>
+      </td>
+      <td align="center" width="33%">
+        <b>Moments Journal</b><br/><br/>
+        <img src="docs/screenshots/moodmark-moments.jpg" width="220" alt="Moments Journal"/>
+      </td>
+      <td align="center" width="33%">
+        <b>Dynamic Themes</b><br/><br/>
+        <img src="docs/screenshots/moodmark-themes.jpg" width="220" alt="Dynamic Themes"/>
+      </td>
+    </tr>
+  </table>
+</div>
+
+---
+
 ## ✨ Core Features
 
 ### 🎧 Immersive Playback
