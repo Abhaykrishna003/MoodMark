@@ -1,0 +1,37 @@
+# Built application files
+*.apk
+*.ap_
+*.aab
+
+# Files for the Dalvik VM
+*.dex
+
+# Java class files
+*.class
+
+# Generated files
+/build
+/app/build
+/captures
+.externalNativeBuild
+.cxx
+.kotlin/
+
+# Local configuration file (sdk path, etc.)
+local.properties
+
+# IDE specific files
+.DS_Store
+*.iml
+.gradle/
+.idea/
+
+# Signing keys and credentials
+*.jks
+*.keystore
+*.p12
+key.properties
+signing.properties
+*.env
+secret.*
+secrets.*
