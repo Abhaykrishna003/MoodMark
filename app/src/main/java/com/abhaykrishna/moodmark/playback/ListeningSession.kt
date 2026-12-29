@@ -25,6 +25,7 @@ class ListeningSession(
         }
     }
 
+    // Existing analytics qualification rule: preserves previous 30-second rule (or half duration if short)
     fun checkQualification(): Boolean {
         if (duration <= 0) return false
         val thresholdMs = if (duration >= 30_000L) {
@@ -33,6 +34,17 @@ class ListeningSession(
             duration / 2
         }
         return actualPlayTimeMs >= thresholdMs
+    }
+
+    // Recently Played eligibility: 3 seconds threshold for instant history recording
+    fun checkRecentlyPlayedEligibility(): Boolean {
+        if (duration <= 0) return actualPlayTimeMs >= 3_000L
+        val thresholdMs = if (duration >= 10_000L) {
+            3_000L
+        } else {
+            duration / 2
+        }
+        return actualPlayTimeMs >= thresholdMs.coerceAtMost(3_000L)
     }
 
     fun toEntity(): ListeningHistoryEntity {

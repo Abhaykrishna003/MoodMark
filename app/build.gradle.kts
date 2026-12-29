@@ -51,6 +51,7 @@ android {
 dependencies {
 
     implementation("androidx.media3:media3-session:1.11.1")
+    implementation("androidx.core:core-splashscreen:1.0.1")
 
     // Media3 ExoPlayer - Audio playback
     implementation("androidx.media3:media3-exoplayer:1.11.1")

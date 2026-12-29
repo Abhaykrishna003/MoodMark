@@ -32,7 +32,7 @@ class HistoryRepository(
     }
 
     fun saveOrUpdateSession(session: ListeningSession) {
-        if (!session.checkQualification()) return
+        if (!session.checkRecentlyPlayedEligibility()) return
 
         synchronized(this) {
             if (isShuttingDown) return
@@ -54,7 +54,7 @@ class HistoryRepository(
     }
 
     suspend fun flushSessionSync(session: ListeningSession): Result<Unit> {
-        if (!session.checkQualification()) return Result.failure(IllegalArgumentException("Session not qualified"))
+        if (!session.checkRecentlyPlayedEligibility()) return Result.failure(IllegalArgumentException("Session not qualified for Recently Played"))
         val pending = synchronized(this) {
             if (isShuttingDown) return Result.failure(IllegalStateException("Repository is shutting down"))
             activeJobs.toList()

@@ -36,8 +36,11 @@ import com.abhaykrishna.moodmark.data.local.MoodMarkDatabase
 import com.abhaykrishna.moodmark.data.local.PlaylistEntity
 import com.abhaykrishna.moodmark.data.model.Song
 import com.abhaykrishna.moodmark.data.repository.FavoritesRepository
+import com.abhaykrishna.moodmark.data.repository.HistoryRepository
 import com.abhaykrishna.moodmark.data.repository.MomentsRepository
+import com.abhaykrishna.moodmark.data.repository.MusicClassifier
 import com.abhaykrishna.moodmark.data.repository.MusicRepository
+import com.abhaykrishna.moodmark.ui.theme.ThemePreferences
 import com.abhaykrishna.moodmark.playback.MusicPlayerManager
 import com.abhaykrishna.moodmark.playback.SleepTimerManager
 import com.abhaykrishna.moodmark.playback.TimeFitQueueGenerator
@@ -132,7 +135,7 @@ fun MoodMarkNavigation() {
 
     // Navigation states
     var selectedTab by remember {
-        mutableStateOf(MoodMarkTab.LIBRARY)
+        mutableStateOf(MoodMarkTab.HOME)
     }
 
     var selectedPlaylist by remember {
@@ -146,6 +149,55 @@ fun MoodMarkNavigation() {
     // Complete music library
     var songs by remember {
         mutableStateOf<List<Song>>(emptyList())
+    }
+
+    // History repository
+    val historyRepo = remember(database) {
+        HistoryRepository(database.historyDao())
+    }
+    val historyRecords by historyRepo.getAllHistory().collectAsState(initial = emptyList())
+    val themePrefs = remember { ThemePreferences.getInstance(context) }
+
+    val recentlyPlayedSongs = remember(historyRecords, songs) {
+        val uniqueSongIds = mutableSetOf<Long>()
+        val result = mutableListOf<Song>()
+
+        for (item in historyRecords) {
+            if (uniqueSongIds.contains(item.songId)) continue
+            uniqueSongIds.add(item.songId)
+
+            val matchedSong = songs.firstOrNull { it.id == item.songId } ?: continue
+
+            if (themePrefs.isSongBlocked(matchedSong.id)) continue
+
+            val override = themePrefs.getSongMusicOverride(matchedSong.id)
+            val isM = override ?: matchedSong.isMusic
+
+            val isGenuine = MusicClassifier.isGenuineMusic(
+                title = matchedSong.title,
+                artist = matchedSong.artist,
+                album = matchedSong.album,
+                displayName = matchedSong.uri.lastPathSegment ?: "",
+                mimeType = "",
+                relativePath = "",
+                dataUriPath = matchedSong.uri.toString(),
+                isMusicFlag = isM,
+                duration = matchedSong.duration,
+                manualOverride = override
+            )
+
+            val isEligible = when (override) {
+                true -> true
+                false -> false
+                null -> isGenuine
+            }
+
+            if (isEligible) {
+                result.add(matchedSong)
+            }
+            if (result.size >= 10) break
+        }
+        result
     }
 
     // Convert saved FavoriteEntity objects into Song objects.
@@ -497,6 +549,7 @@ fun MoodMarkNavigation() {
 
                             HomeScreen(
                                 songs = songs,
+                                recentlyPlayedSongs = recentlyPlayedSongs,
                                 moments = moments,
                                 onSongClick = { song ->
                                     playerManager.play(song)
@@ -533,8 +586,12 @@ fun MoodMarkNavigation() {
                                 onPlaylistClick = { playlist ->
                                     selectedPlaylist = playlist
                                 },
-                                onMusicOnlyChanged = { _ ->
-                                    playerManager.pruneQueueForMusicOnly()
+                                onMusicOnlyChanged = { musicOnlyEnabled ->
+                                    if (musicOnlyEnabled) {
+                                        playerManager.pruneQueueForMusicOnly()
+                                    } else {
+                                        playerManager.setPlaylist(songs)
+                                    }
                                 }
                             )
                         }

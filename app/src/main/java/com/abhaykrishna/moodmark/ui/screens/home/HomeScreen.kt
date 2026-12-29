@@ -37,6 +37,7 @@ private fun formatDuration(ms: Long): String {
 @Composable
 fun HomeScreen(
     songs: List<Song>,
+    recentlyPlayedSongs: List<Song> = emptyList(),
     moments: List<MomentEntity> = emptyList(),
     onSongClick: (Song) -> Unit,
     onNavigateTab: (MoodMarkTab) -> Unit = {},
@@ -61,10 +62,10 @@ fun HomeScreen(
             .fillMaxSize()
             .background(Color(0xFF0B0912))
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(20.dp),
-        contentPadding = PaddingValues(top = 16.dp, bottom = 140.dp)
+        verticalArrangement = Arrangement.spacedBy(22.dp),
+        contentPadding = PaddingValues(top = 16.dp, bottom = 150.dp)
     ) {
-        // A. HEADER
+        // 1. GREETING AND SUBTITLE
         item {
             Column(modifier = Modifier.fillMaxWidth()) {
                 Text(
@@ -82,45 +83,55 @@ fun HomeScreen(
             }
         }
 
-        // B. QUICK ACCESS CHIPS / CARDS
+        // 2. QUICK SHORTCUTS (Responsive 2 × 2 Grid)
         item {
-            Row(
+            Column(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                QuickAccessCard(
-                    title = "Favourites",
-                    icon = Icons.Rounded.Favorite,
-                    tint = primaryColor,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onNavigateTab(MoodMarkTab.LIBRARY) }
-                )
-                QuickAccessCard(
-                    title = "Playlists",
-                    icon = Icons.AutoMirrored.Rounded.QueueMusic,
-                    tint = secondaryColor,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onNavigateTab(MoodMarkTab.LIBRARY) }
-                )
-                QuickAccessCard(
-                    title = "Moments",
-                    icon = Icons.Rounded.Bookmark,
-                    tint = tertiaryColor,
-                    modifier = Modifier.weight(1f),
-                    onClick = { onNavigateTab(MoodMarkTab.MOMENTS) }
-                )
-                QuickAccessCard(
-                    title = "History",
-                    icon = Icons.Rounded.History,
-                    tint = Color(0xFFC8ADFF),
-                    modifier = Modifier.weight(1f),
-                    onClick = onNavigateHistory
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickAccessCard(
+                        title = "Favourite",
+                        icon = Icons.Rounded.Favorite,
+                        tint = primaryColor,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onNavigateTab(MoodMarkTab.LIBRARY) }
+                    )
+                    QuickAccessCard(
+                        title = "Playlists",
+                        icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                        tint = secondaryColor,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onNavigateTab(MoodMarkTab.LIBRARY) }
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    QuickAccessCard(
+                        title = "Moments",
+                        icon = Icons.Rounded.Bookmark,
+                        tint = tertiaryColor,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onNavigateTab(MoodMarkTab.MOMENTS) }
+                    )
+                    QuickAccessCard(
+                        title = "History",
+                        icon = Icons.Rounded.History,
+                        tint = Color(0xFFC8ADFF),
+                        modifier = Modifier.weight(1f),
+                        onClick = onNavigateHistory
+                    )
+                }
             }
         }
 
-        // C. RECENTLY PLAYED
-        if (songs.isNotEmpty()) {
+        // 3. RECENTLY PLAYED
+        if (recentlyPlayedSongs.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
@@ -133,7 +144,7 @@ fun HomeScreen(
                     LazyRow(
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(songs.take(10), key = { it.id }) { song ->
+                        items(recentlyPlayedSongs.take(10), key = { it.id }) { song ->
                             GlassCard(
                                 modifier = Modifier.width(150.dp),
                                 onClick = { onSongClick(song) }
@@ -174,7 +185,7 @@ fun HomeScreen(
             }
         }
 
-        // D. MADE FOR YOUR MOMENTS
+        // 4. MADE FOR YOUR MOMENTS
         item {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(
@@ -308,12 +319,14 @@ fun QuickAccessCard(
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp)
         ) {
             Surface(
                 color = tint.copy(alpha = 0.2f),
                 shape = CircleShape,
-                modifier = Modifier.size(42.dp)
+                modifier = Modifier.size(44.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -327,7 +340,7 @@ fun QuickAccessCard(
             Text(
                 text = title,
                 color = Color.White,
-                fontSize = 12.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis

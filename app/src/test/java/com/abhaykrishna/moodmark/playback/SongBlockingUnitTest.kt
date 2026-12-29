@@ -104,4 +104,53 @@ class SongBlockingUnitTest {
         assertTrue(neverBlocked)
         assertTrue(notNowExpiry > System.currentTimeMillis())
     }
+
+    @Test
+    fun testRecentlyPlayedExcludesNonMusicVoiceNotesAndUnmatchedEntries() {
+        data class HistoryRecord(val songId: Long, val songTitle: String)
+        data class MockSong(val id: Long, val title: String, val isGenuineMusic: Boolean, val override: Boolean? = null)
+
+        val history = listOf(
+            HistoryRecord(1L, "Real Song"),
+            HistoryRecord(2L, "AUD-20261219-WA0027"), // non-music voice note
+            HistoryRecord(999L, "Unmatched Song")     // not in library (should be skipped, no fallback)
+        )
+
+        val library = listOf(
+            MockSong(1L, "Real Song", true),
+            MockSong(2L, "AUD-20261219-WA0027", false)
+        )
+
+        val result = mutableListOf<MockSong>()
+        for (item in history) {
+            val matched = library.firstOrNull { it.id == item.songId } ?: continue // Skip unmatched (no fallback)
+            val isEligible = when (matched.override) {
+                true -> true
+                false -> false
+                null -> matched.isGenuineMusic
+            }
+            if (isEligible) {
+                result.add(matched)
+            }
+        }
+
+        assertEquals(1, result.size)
+        assertEquals(1L, result[0].id)
+        assertEquals("Real Song", result[0].title)
+    }
+
+    @Test
+    fun testRecentlyPlayedManualMusicOverride() {
+        data class MockSong(val id: Long, val title: String, val isGenuineMusic: Boolean, val override: Boolean? = null)
+
+        val voiceNote = MockSong(2L, "AUD-20261219-WA0027", false, override = true) // Explicitly overridden as Music
+
+        val isEligible = when (voiceNote.override) {
+            true -> true
+            false -> false
+            null -> voiceNote.isGenuineMusic
+        }
+
+        assertTrue("Manual Mark as Music override must allow voice note in Recently Played", isEligible)
+    }
 }

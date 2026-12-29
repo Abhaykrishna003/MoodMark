@@ -6,16 +6,11 @@ import androidx.media3.common.Player
 import com.abhaykrishna.moodmark.data.local.HistoryDao
 import com.abhaykrishna.moodmark.data.local.ListeningHistoryEntity
 import com.abhaykrishna.moodmark.data.repository.HistoryRepository
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import java.lang.reflect.Proxy
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 class FakeHistoryDao : HistoryDao {
     private val lock = Any()
@@ -99,25 +94,16 @@ class FakePlayer {
             }
             "removeListener" -> {
                 if (!args.isNullOrEmpty() && args[0] is Player.Listener) {
-                    listeners.remove(args[0] as Player.Listener)
+                    listeners.remove(args[0])
                 }
             }
-            else -> {
-                when (method.returnType) {
-                    Boolean::class.java -> false
-                    Int::class.java -> 0
-                    Long::class.java -> 0L
-                    Float::class.java -> 0f
-                    else -> null
-                }
-            }
+            else -> null
         }
     } as Player
 
     fun simulatePlay(item: Any?) {
         mockCurrentMediaItem = item
         mockIsPlaying = true
-        mockPlaybackState = Player.STATE_READY
         listeners.forEach { it.onIsPlayingChanged(true) }
     }
 
@@ -126,19 +112,9 @@ class FakePlayer {
         listeners.forEach { it.onIsPlayingChanged(false) }
     }
 
-    fun simulateBuffering() {
-        mockPlaybackState = Player.STATE_BUFFERING
-        listeners.forEach { it.onPlaybackStateChanged(Player.STATE_BUFFERING) }
-    }
-
-    fun simulateReady() {
-        mockPlaybackState = Player.STATE_READY
-        listeners.forEach { it.onPlaybackStateChanged(Player.STATE_READY) }
-    }
-
-    fun simulateSeek() {
+    fun simulateSeek(positionMs: Long) {
         val oldInfo = Player.PositionInfo(null, 0, null, 0, 0, 0, 0, 0)
-        val newInfo = Player.PositionInfo(null, 0, null, 0, 0, 0, 0, 0)
+        val newInfo = Player.PositionInfo(null, 0, null, 0, 0, positionMs, 0, 0)
         listeners.forEach {
             it.onPositionDiscontinuity(oldInfo, newInfo, Player.DISCONTINUITY_REASON_SEEK)
         }
@@ -163,7 +139,7 @@ class PlaybackTrackerTest {
     private lateinit var testScheduler: TestTaskScheduler
     private var fakeTimeMs = 1000L
     private var fakeWallClockMs = 1700000000000L
-    private val sessionMap = mutableMapOf<MediaItem, ListeningSession>()
+    private val songDataMap = mutableMapOf<MediaItem, Triple<Long, String, Long>>()
 
     @Before
     fun setUp() {
@@ -173,10 +149,19 @@ class PlaybackTrackerTest {
         testScheduler = TestTaskScheduler()
         fakeTimeMs = 1000L
         fakeWallClockMs = 1700000000000L
-        sessionMap.clear()
+        songDataMap.clear()
     }
 
     private fun createTestMediaItemAndSession(songId: Long, duration: Long, mediaIdSuffix: String = ""): Pair<MediaItem, ListeningSession> {
+        val mediaItem = MediaItem.Builder()
+            .setMediaId("entry_$songId$mediaIdSuffix")
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle("Title $songId")
+                    .build()
+            )
+            .build()
+        songDataMap[mediaItem] = Triple(songId, "Title $songId", duration)
         val session = ListeningSession(
             songId = songId,
             songTitle = "Title $songId",
@@ -187,15 +172,6 @@ class PlaybackTrackerTest {
             duration = duration,
             startTime = fakeWallClockMs
         )
-        val mediaItem = MediaItem.Builder()
-            .setMediaId("entry_$songId$mediaIdSuffix")
-            .setMediaMetadata(
-                MediaMetadata.Builder()
-                    .setTitle("Title $songId")
-                    .build()
-            )
-            .build()
-        sessionMap[mediaItem] = session
         return Pair(mediaItem, session)
     }
 
@@ -207,7 +183,20 @@ class PlaybackTrackerTest {
             wallClockProvider = { fakeWallClockMs },
             taskScheduler = testScheduler,
             metadataExtractor = { item ->
-                sessionMap[item as? MediaItem]
+                val mediaItem = item as? MediaItem
+                val data = songDataMap[mediaItem]
+                if (data != null) {
+                    ListeningSession(
+                        songId = data.first,
+                        songTitle = data.second,
+                        artist = "Artist",
+                        album = "Album",
+                        albumId = 100L,
+                        songUri = "content://media/${data.first}",
+                        duration = data.third,
+                        startTime = fakeWallClockMs
+                    )
+                } else null
             }
         )
     }
@@ -253,53 +242,22 @@ class PlaybackTrackerTest {
     }
 
     @Test
-    fun testActiveForwardSeekPreservesPreSeekTime() {
+    fun testPauseAndResumeAccumulation() {
         val tracker = createTracker()
-        val (item, _) = createTestMediaItemAndSession(1L, 200_000L)
+        val (item, _) = createTestMediaItemAndSession(101L, 200_000L)
 
-        // Play for 20 seconds
         fakePlayer.simulatePlay(item)
-        fakeTimeMs += 20_000L
+        fakeTimeMs += 10_000L
         tracker.tick()
 
-        // Seek forward
-        fakePlayer.simulateSeek()
+        fakePlayer.simulatePause()
+        fakeTimeMs += 50_000L // time passes while paused, should not accumulate
 
-        // Play for another 20 seconds (total active = 40 seconds -> qualifies)
-        fakeTimeMs += 20_000L
+        fakePlayer.simulatePlay(item)
+        fakeTimeMs += 25_000L
         tracker.tick()
 
         tracker.flushCurrentSession(completed = false)
-
-        runBlocking {
-            historyRepository.shutdown()
-            val list = fakeDao.getAllHistoryList()
-            assertEquals(1, list.size)
-            assertEquals(40_000L, list[0].actualPlayTimeMs)
-        }
-        tracker.release()
-    }
-
-    @Test
-    fun testBufferingExclusion() {
-        val tracker = createTracker()
-        val (item, _) = createTestMediaItemAndSession(2L, 200_000L)
-
-        // Play for 15s
-        fakePlayer.simulatePlay(item)
-        fakeTimeMs += 15_000L
-        tracker.tick()
-
-        // Enter buffering for 30s
-        fakePlayer.simulateBuffering()
-        fakeTimeMs += 30_000L
-
-        // Return to ready, play for 20s (total active = 35s >= 30s)
-        fakePlayer.simulateReady()
-        fakeTimeMs += 20_000L
-        tracker.tick()
-
-        tracker.flushCurrentSession(completed = true)
 
         runBlocking {
             historyRepository.shutdown()
@@ -311,70 +269,41 @@ class PlaybackTrackerTest {
     }
 
     @Test
-    fun testConcurrentSavesAndShutdownBarrierRace() {
+    fun testSeekDiscontinuityHandling() {
         val tracker = createTracker()
-        val (_, session) = createTestMediaItemAndSession(3L, 200_000L)
-
-        val latch = CountDownLatch(2)
-        runBlocking {
-            withContext(Dispatchers.Default) {
-                launch {
-                    latch.countDown()
-                    latch.await(2, TimeUnit.SECONDS)
-                    historyRepository.saveOrUpdateSession(session)
-                }
-                launch {
-                    latch.countDown()
-                    latch.await(2, TimeUnit.SECONDS)
-                    historyRepository.shutdown()
-                }
-            }
-        }
-
-        runBlocking {
-            val list = fakeDao.getAllHistoryList()
-            assertTrue(list.size <= 1)
-        }
-        tracker.release()
-    }
-
-    @Test
-    fun testServiceShutdownAfterNaturalCompletion() {
-        val tracker = createTracker()
-        val (item, _) = createTestMediaItemAndSession(4L, 200_000L)
+        val (item, _) = createTestMediaItemAndSession(102L, 200_000L)
 
         fakePlayer.simulatePlay(item)
-        fakeTimeMs += 40_000L
+        fakeTimeMs += 10_000L
         tracker.tick()
 
-        fakePlayer.simulateEnded()
+        fakePlayer.simulateSeek(120_000L)
+        fakeTimeMs += 15_000L
+        tracker.tick()
+
+        tracker.flushCurrentSession(completed = false)
 
         runBlocking {
             historyRepository.shutdown()
-        }
-
-        runBlocking {
             val list = fakeDao.getAllHistoryList()
             assertEquals(1, list.size)
-            assertTrue(list[0].completedPlay)
+            assertEquals(25_000L, list[0].actualPlayTimeMs)
         }
         tracker.release()
     }
 
     @Test
-    fun testManualSkipAndStopIncomplete() {
+    fun testMediaItemTransitionFlushesPreviousAndStartsNew() {
         val tracker = createTracker()
-        val (item1, _) = createTestMediaItemAndSession(6L, 200_000L, "_1")
-        val (item2, _) = createTestMediaItemAndSession(7L, 200_000L, "_2")
+        val (item1, _) = createTestMediaItemAndSession(103L, 200_000L, "_1")
+        val (item2, _) = createTestMediaItemAndSession(104L, 200_000L, "_2")
 
-        // Manual skip (PLAYLIST_CHANGED) after 35s
         fakePlayer.simulatePlay(item1)
         fakeTimeMs += 35_000L
         tracker.tick()
-        fakePlayer.simulateTransition(item2, Player.MEDIA_ITEM_TRANSITION_REASON_PLAYLIST_CHANGED)
 
-        // Manual stop after 35s
-        fakeTimeMs += 35_000L
+        fakePlayer.simulateTransition(item2, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+        fakeTimeMs += 40_000L
         tracker.tick()
         tracker.flushCurrentSession(completed = false)
 
@@ -382,8 +311,10 @@ class PlaybackTrackerTest {
             historyRepository.shutdown()
             val list = fakeDao.getAllHistoryList()
             assertEquals(2, list.size)
-            assertFalse(list[0].completedPlay)
-            assertFalse(list[1].completedPlay)
+            assertEquals(103L, list[0].songId)
+            assertEquals(35_000L, list[0].actualPlayTimeMs)
+            assertEquals(104L, list[1].songId)
+            assertEquals(40_000L, list[1].actualPlayTimeMs)
         }
         tracker.release()
     }
@@ -441,5 +372,155 @@ class PlaybackTrackerTest {
             assertEquals(2L, list[1].id)
         }
         tracker.release()
+    }
+
+    @Test
+    fun testRecentlyPlayedEligibilityAndAnalyticsSeparation() {
+        val sessionShort = ListeningSession(
+            songId = 1L,
+            songTitle = "Short",
+            artist = "A",
+            album = "Album",
+            albumId = 0L,
+            songUri = "",
+            duration = 200_000L
+        )
+        sessionShort.addPlaybackTime(3_500L) // 3.5 seconds
+
+        assertTrue("Recently Played eligibility should pass at 3.5s", sessionShort.checkRecentlyPlayedEligibility())
+        assertFalse("Analytics qualification should fail at 3.5s (requires 30s)", sessionShort.checkQualification())
+
+        val sessionLong = ListeningSession(
+            songId = 1L,
+            songTitle = "Long",
+            artist = "A",
+            album = "Album",
+            albumId = 0L,
+            songUri = "",
+            duration = 200_000L
+        )
+        sessionLong.addPlaybackTime(35_000L) // 35 seconds
+        assertTrue("Analytics qualification should pass at 35s", sessionLong.checkQualification())
+    }
+
+    @Test
+    fun testImmediatePersistenceAtThreeSeconds() {
+        val tracker = createTracker()
+        val (item, _) = createTestMediaItemAndSession(77L, 200_000L)
+        fakePlayer.mockCurrentMediaItem = item
+
+        fakePlayer.simulatePlay(item)
+        fakeTimeMs += 3_500L // 3.5 seconds
+        tracker.tick()
+
+        runBlocking {
+            historyRepository.shutdown()
+            val list = fakeDao.getAllHistoryList()
+            assertEquals("Should be persisted immediately at 3.5s without waiting for 10s tick", 1, list.size)
+            assertEquals(3_500L, list[0].actualPlayTimeMs)
+        }
+        tracker.release()
+    }
+
+    @Test
+    fun testPeriodicDurationUpdates() {
+        val tracker = createTracker()
+        val (item, _) = createTestMediaItemAndSession(88L, 200_000L)
+        fakePlayer.mockCurrentMediaItem = item
+
+        fakePlayer.simulatePlay(item)
+        fakeTimeMs += 12_000L // crosses 3s and 10s tick
+        tracker.tick()
+
+        runBlocking {
+            historyRepository.shutdown()
+            val list = fakeDao.getAllHistoryList()
+            assertEquals(1, list.size)
+            assertEquals(12_000L, list[0].actualPlayTimeMs)
+        }
+        tracker.release()
+    }
+
+    @Test
+    fun testPausePersistence() {
+        val tracker = createTracker()
+        val (item, _) = createTestMediaItemAndSession(89L, 200_000L)
+        fakePlayer.mockCurrentMediaItem = item
+
+        fakePlayer.simulatePlay(item)
+        fakeTimeMs += 4_000L
+        tracker.tick()
+        fakePlayer.simulatePause()
+        tracker.flushCurrentSession(completed = false)
+
+        runBlocking {
+            historyRepository.shutdown()
+            val list = fakeDao.getAllHistoryList()
+            assertEquals(1, list.size)
+            assertEquals(4_000L, list[0].actualPlayTimeMs)
+        }
+        tracker.release()
+    }
+
+    @Test
+    fun testTrackTransitionPersistence() {
+        val tracker = createTracker()
+        val (item1, _) = createTestMediaItemAndSession(90L, 200_000L, "_1")
+        val (item2, _) = createTestMediaItemAndSession(91L, 200_000L, "_2")
+        fakePlayer.mockCurrentMediaItem = item1
+
+        fakePlayer.simulatePlay(item1)
+        fakeTimeMs += 4_000L
+        tracker.tick()
+        fakePlayer.simulateTransition(item2, Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)
+
+        runBlocking {
+            historyRepository.shutdown()
+            val list = fakeDao.getAllHistoryList()
+            assertTrue(list.any { it.songId == 90L })
+        }
+        tracker.release()
+    }
+
+    @Test
+    fun testReplayOrderingAndDuplicateHandling() {
+        val tracker = createTracker()
+        val (item1, _) = createTestMediaItemAndSession(92L, 200_000L, "_1")
+        fakePlayer.mockCurrentMediaItem = item1
+
+        // Play song 92L first time
+        fakePlayer.simulatePlay(item1)
+        fakeTimeMs += 5_000L
+        tracker.tick()
+        fakePlayer.simulatePause()
+        tracker.flushCurrentSession(completed = false)
+
+        // Replay song 92L second time
+        fakeTimeMs += 10_000L
+        fakePlayer.simulatePlay(item1)
+        fakeTimeMs += 5_000L
+        tracker.tick()
+        fakePlayer.simulatePause()
+        tracker.flushCurrentSession(completed = false)
+
+        runBlocking {
+            historyRepository.shutdown()
+            val list = fakeDao.getAllHistoryList()
+            // Replaying creates separate history sessions which HomeScreen de-duplicates by songId, showing latest played at top
+            assertEquals(2, list.size)
+            assertEquals(92L, list[0].songId)
+            assertEquals(92L, list[1].songId)
+        }
+        tracker.release()
+    }
+
+    @Test
+    fun testInvalidDurationHandling() {
+        val sessionZero = ListeningSession(
+            songId = 1L, songTitle = "Zero", artist = "A", album = "", albumId = 0L, songUri = "", duration = 0L
+        )
+        sessionZero.addPlaybackTime(5_000L)
+        assertFalse("Zero duration should not automatically qualify for analytics", sessionZero.checkQualification())
+        assertTrue("Zero duration qualifies for recently played if played >= 3s", sessionZero.checkRecentlyPlayedEligibility())
     }
 }

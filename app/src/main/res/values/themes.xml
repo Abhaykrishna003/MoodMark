@@ -6,4 +6,10 @@
     </style>
 
     <style name="Theme.MoodMark" parent="Base.Theme.MoodMark" />
+
+    <style name="Theme.MoodMark.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/splash_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/Theme.MoodMark</item>
+    </style>
 </resources>

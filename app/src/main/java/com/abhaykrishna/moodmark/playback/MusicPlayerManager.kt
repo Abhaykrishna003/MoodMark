@@ -38,6 +38,8 @@ class MusicPlayerManager(
     private val registeredListeners = mutableSetOf<Player.Listener>()
     private var isReleased = false
     val permissionCoordinator = QueuePermissionCoordinator()
+    val queueCoordinator = PlaybackQueueCoordinator(appContext)
+    val errorRecoveryHandler = PlaybackErrorRecoveryHandler()
 
     private val playerListener = object : Player.Listener {
 
@@ -45,8 +47,20 @@ class MusicPlayerManager(
             when (playbackState) {
                 Player.STATE_IDLE -> Log.d("MoodMarkPlayer", "Player idle")
                 Player.STATE_BUFFERING -> Log.d("MoodMarkPlayer", "Buffering audio...")
-                Player.STATE_READY -> Log.d("MoodMarkPlayer", "Audio ready")
-                Player.STATE_ENDED -> Log.d("MoodMarkPlayer", "Playback completed")
+                Player.STATE_READY -> {
+                    mediaController?.let { controller ->
+                        if (controller.isPlaying) {
+                            errorRecoveryHandler.recordSuccessfulPlayback()
+                        }
+                    }
+                    Log.d("MoodMarkPlayer", "Audio ready")
+                }
+                Player.STATE_ENDED -> {
+                    if (_isAdHocPlaybackActiveFlow.value) {
+                        _isAdHocPlaybackActiveFlow.value = false
+                    }
+                    Log.d("MoodMarkPlayer", "Playback completed")
+                }
             }
         }
 
@@ -54,6 +68,9 @@ class MusicPlayerManager(
             mediaItem: MediaItem?,
             reason: Int
         ) {
+            // Note: We do NOT clear _isAdHocPlaybackActiveFlow here on initial ad-hoc transition
+            // to prevent clearing the flag prematurely. It clears upon natural completion (STATE_ENDED)
+            // or when the user initiates normal playback / stop.
             val entryId = mediaItem?.mediaId
             if (entryId == null) {
                 Log.d("MoodMarkPlayer", "onMediaItemTransition: mediaId is null")
@@ -74,13 +91,11 @@ class MusicPlayerManager(
             if (index >= 0) {
                 val song = queue[index].item
                 val themePrefs = ThemePreferences.getInstance(appContext)
-                val musicOnly = themePrefs.isMusicOnly
-                val override = themePrefs.getSongMusicOverride(song.id)
-                val isM = override ?: song.isMusic
                 val isBlocked = themePrefs.isSongBlocked(song.id)
+                val isEligible = queueCoordinator.isSongEligible(song)
 
-                if (isBlocked || (musicOnly && !isM)) {
-                    Log.w("MoodMarkPlayer", "Transitioned to ineligible song ${song.title} (blocked=$isBlocked, musicOnly=$musicOnly, isMusic=$isM). Skipping automatically...")
+                if (isBlocked || !isEligible) {
+                    Log.w("MoodMarkPlayer", "Transitioned to ineligible song ${song.title} (blocked=$isBlocked, eligible=$isEligible). Skipping automatically...")
                     val controller = mediaController
                     if (controller != null) {
                         if (controller.hasNextMediaItem()) {
@@ -107,7 +122,49 @@ class MusicPlayerManager(
             error: androidx.media3.common.PlaybackException
         ) {
             Log.e("MoodMarkPlayer", "Playback failed: ${error.message}", error)
-            Toast.makeText(appContext, "Playback error: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+            if (isAdHocActive()) {
+                Log.w("MoodMarkPlayer", "Ignoring queue error recovery during ad-hoc moment playback")
+                Toast.makeText(appContext, "Playback error during moment: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                return
+            }
+
+            val controller = mediaController
+            val hasNext = controller?.hasNextMediaItem() == true
+            val repeatMode = controller?.repeatMode ?: 0
+            val queueSize = queueManager.size()
+            val currentIndex = queueManager.getCurrentIndex()
+
+            val result = errorRecoveryHandler.handlePlaybackError(
+                error.errorCode,
+                hasNext,
+                repeatMode,
+                currentIndex,
+                queueSize
+            )
+
+            Toast.makeText(appContext, result.message, if (result.shouldSkip) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+
+            if (result.shouldSkip) {
+                if (controller != null) {
+                    if (result.targetIndex >= 0 && result.targetIndex < queueSize) {
+                        queueManager.setCurrentIndex(result.targetIndex)
+                        controller.seekTo(result.targetIndex, 0L)
+                        controller.play()
+                    } else if (hasNext) {
+                        controller.seekToNextMediaItem()
+                        controller.play()
+                    } else if (repeatMode == Player.REPEAT_MODE_ALL && controller.mediaItemCount > 0) {
+                        queueManager.setCurrentIndex(0)
+                        controller.seekTo(0, 0L)
+                        controller.play()
+                    }
+                }
+            } else if (result.stopPlayback) {
+                if (_isAdHocPlaybackActiveFlow.value) {
+                    _isAdHocPlaybackActiveFlow.value = false
+                }
+                controller?.stop()
+            }
         }
     }
 
@@ -202,18 +259,10 @@ class MusicPlayerManager(
 
     fun setPlaylist(songs: List<Song>) {
         permissionCoordinator.clear()
-        val themePrefs = ThemePreferences.getInstance(appContext)
-        val musicOnly = themePrefs.isMusicOnly
-        val eligibleSongs = songs.filter { song ->
-            if (themePrefs.isSongBlocked(song.id)) {
-                false
-            } else if (musicOnly) {
-                val override = themePrefs.getSongMusicOverride(song.id)
-                if (override != null) override else song.isMusic
-            } else {
-                true
-            }
+        if (_isAdHocPlaybackActiveFlow.value) {
+            _isAdHocPlaybackActiveFlow.value = false
         }
+        val eligibleSongs = queueCoordinator.filterEligibleSongs(songs)
         val queueItems = eligibleSongs.map { QueueItem(item = it) }
         queueManager.setQueue(queueItems)
         runWhenReady {
@@ -223,23 +272,13 @@ class MusicPlayerManager(
     }
 
     fun pruneQueueForMusicOnly() {
-        val themePrefs = ThemePreferences.getInstance(appContext)
-        val musicOnly = themePrefs.isMusicOnly
         val queue = queueManager.getQueue()
         if (queue.isEmpty()) return
 
         val currentIndex = queueManager.getCurrentIndex()
         val updatedItems = queue.filterIndexed { index, qi ->
             if (index == currentIndex) return@filterIndexed true
-            val song = qi.item
-            if (themePrefs.isSongBlocked(song.id)) {
-                false
-            } else if (musicOnly) {
-                val override = themePrefs.getSongMusicOverride(song.id)
-                if (override != null) override else song.isMusic
-            } else {
-                true
-            }
+            queueCoordinator.isSongEligible(qi.item)
         }
 
         if (updatedItems.size != queue.size) {
@@ -269,12 +308,7 @@ class MusicPlayerManager(
     fun addToQueue(song: Song) {
         val themePrefs = ThemePreferences.getInstance(appContext)
         if (themePrefs.isSongBlocked(song.id)) return
-        val musicOnly = themePrefs.isMusicOnly
-        if (musicOnly) {
-            val override = themePrefs.getSongMusicOverride(song.id)
-            val isMusic = if (override != null) override else song.isMusic
-            if (!isMusic) return
-        }
+        if (!queueCoordinator.isSongEligible(song)) return
         val queueItem = QueueItem(item = song)
         queueManager.addToQueue(queueItem)
         runWhenReady {
@@ -340,10 +374,7 @@ class MusicPlayerManager(
 
                 var nextEligibleIndex = -1
                 for (i in (currentIndex + 1) until queue.size) {
-                    val s = queue[i].item
-                    val override = themePrefs.getSongMusicOverride(s.id)
-                    val isM = override ?: s.isMusic
-                    if (!themePrefs.isSongBlocked(s.id) && (!themePrefs.isMusicOnly || isM)) {
+                    if (queueCoordinator.isSongEligible(queue[i].item)) {
                         nextEligibleIndex = i
                         break
                     }
@@ -351,10 +382,7 @@ class MusicPlayerManager(
 
                 if (nextEligibleIndex == -1 && controller.repeatMode == Player.REPEAT_MODE_ALL) {
                     for (i in 0 until currentIndex) {
-                        val s = queue[i].item
-                        val override = themePrefs.getSongMusicOverride(s.id)
-                        val isM = override ?: s.isMusic
-                        if (!themePrefs.isSongBlocked(s.id) && (!themePrefs.isMusicOnly || isM)) {
+                        if (queueCoordinator.isSongEligible(queue[i].item)) {
                             nextEligibleIndex = i
                             break
                         }
@@ -460,18 +488,7 @@ class MusicPlayerManager(
     }
 
     fun setTimeFitQueue(songs: List<Song>) {
-        val themePrefs = ThemePreferences.getInstance(appContext)
-        val musicOnly = themePrefs.isMusicOnly
-        val eligibleSongs = songs.filter { song ->
-            if (themePrefs.isSongBlocked(song.id)) {
-                false
-            } else if (musicOnly) {
-                val override = themePrefs.getSongMusicOverride(song.id)
-                if (override != null) override else song.isMusic
-            } else {
-                true
-            }
-        }
+        val eligibleSongs = queueCoordinator.filterEligibleSongs(songs)
         val queueItems = eligibleSongs.map { QueueItem(item = it) }
         val currentPlayingEntry = queueManager.getCurrentItem()
 
@@ -523,6 +540,9 @@ class MusicPlayerManager(
 
     fun clearQueue() {
         permissionCoordinator.clear()
+        if (_isAdHocPlaybackActiveFlow.value) {
+            _isAdHocPlaybackActiveFlow.value = false
+        }
         queueManager.clearQueue()
         runWhenReady {
             mediaController?.clearMediaItems()
@@ -723,14 +743,13 @@ class MusicPlayerManager(
 
     fun play(song: Song) {
         Log.d("MoodMarkPlayer", "Selected song explicitly: ${song.title}")
+        if (_isAdHocPlaybackActiveFlow.value) {
+            _isAdHocPlaybackActiveFlow.value = false
+        }
         runWhenReady {
             var newItemEntryId: String? = null
             try {
                 val controller = mediaController ?: return@runWhenReady
-                if (_isAdHocPlaybackActiveFlow.value) {
-                    _isAdHocPlaybackActiveFlow.value = false
-                    syncPlayerQueuePreservingState()
-                }
                 val queue = queueManager.getQueue()
                 val queueItem = queue.firstOrNull { it.item.id == song.id }
 
@@ -758,16 +777,15 @@ class MusicPlayerManager(
     }
 
     fun playQueueItem(entryId: String) {
+        if (_isAdHocPlaybackActiveFlow.value) {
+            _isAdHocPlaybackActiveFlow.value = false
+        }
         permissionCoordinator.addManualTarget(entryId)
         runWhenReady {
             try {
                 val controller = mediaController ?: run {
                     permissionCoordinator.removeTarget(entryId)
                     return@runWhenReady
-                }
-                if (_isAdHocPlaybackActiveFlow.value) {
-                    _isAdHocPlaybackActiveFlow.value = false
-                    syncPlayerQueuePreservingState()
                 }
                 val queue = queueManager.getQueue()
                 val index = queue.indexOfFirst { it.entryId == entryId }
@@ -892,6 +910,7 @@ class MusicPlayerManager(
     fun release() {
         synchronized(this) {
             isReleased = true
+            _isAdHocPlaybackActiveFlow.value = false
             permissionCoordinator.clear()
             pendingActions.clear()
             mediaController?.let { controller ->
