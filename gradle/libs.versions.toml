@@ -8,7 +8,7 @@ material = "1.10.0"
 activityKtx = "1.13.0"
 constraintlayout = "2.1.4"
 kotlin = "2.4.10"
-ksp = "2.3.15"
+ksp = "2.3.16"
 
 [libraries]
 junit = { group = "junit", name = "junit", version.ref = "junit" }
