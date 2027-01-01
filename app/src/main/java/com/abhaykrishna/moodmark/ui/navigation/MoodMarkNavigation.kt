@@ -20,6 +20,8 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.abhaykrishna.moodmark.data.repository.PlaylistRepository
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -97,6 +99,12 @@ fun MoodMarkNavigation() {
         FavoritesRepository(database.favoriteDao())
     }
 
+    // Playlist repository
+    val playlistRepository = remember(database) {
+        PlaylistRepository(database.playlistDao())
+    }
+    val playlists by playlistRepository.getAllPlaylists().collectAsState(initial = emptyList())
+
     // Observe saved Moments
     val moments by momentsRepository
         .getAllMoments()
@@ -133,16 +141,23 @@ fun MoodMarkNavigation() {
     val coroutineScope = rememberCoroutineScope()
 
 
-    // Navigation states
-    var selectedTab by remember {
+    // Navigation states (converted to rememberSaveable for rotation restoration)
+    var selectedTab by rememberSaveable {
         mutableStateOf(MoodMarkTab.HOME)
     }
 
-    var selectedPlaylist by remember {
-        mutableStateOf<PlaylistEntity?>(null)
+    var selectedPlaylistId by rememberSaveable {
+        mutableStateOf<Long?>(null)
+    }
+    val selectedPlaylist = remember(playlists, selectedPlaylistId) {
+        selectedPlaylistId?.let { id -> playlists.firstOrNull { it.id == id } }
     }
 
-    var showListeningHistory by remember {
+    var showListeningHistory by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    var showListeningInsights by rememberSaveable {
         mutableStateOf(false)
     }
 
@@ -344,12 +359,16 @@ fun MoodMarkNavigation() {
 
 
     // Android Back button and swipe gesture
+    BackHandler(enabled = showListeningInsights) {
+        showListeningInsights = false
+    }
+
     BackHandler(enabled = showListeningHistory) {
         showListeningHistory = false
     }
 
-    BackHandler(enabled = selectedPlaylist != null) {
-        selectedPlaylist = null
+    BackHandler(enabled = selectedPlaylistId != null) {
+        selectedPlaylistId = null
     }
 
     BackHandler(enabled = showQueue) {
@@ -522,7 +541,37 @@ fun MoodMarkNavigation() {
                     .padding(bottom = if (currentSong != null) 150.dp else 90.dp)
             ) {
 
-                if (showListeningHistory) {
+                if (showListeningInsights) {
+                    val momentsRepo = remember(database) {
+                        MomentsRepository(database.momentDao())
+                    }
+                    val insightsRepo = remember(historyRepo, momentsRepo) {
+                        com.abhaykrishna.moodmark.data.analytics.ListeningInsightsRepository(
+                            historyRepository = historyRepo,
+                            momentsRepository = momentsRepo
+                        )
+                    }
+                    val viewModelStore = remember { androidx.lifecycle.ViewModelStore() }
+                    DisposableEffect(viewModelStore) {
+                        onDispose {
+                            viewModelStore.clear()
+                        }
+                    }
+                    val factory = remember(insightsRepo) {
+                        object : androidx.lifecycle.ViewModelProvider.Factory {
+                            @Suppress("UNCHECKED_CAST")
+                            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                                return com.abhaykrishna.moodmark.data.analytics.ListeningInsightsViewModel(insightsRepo) as T
+                            }
+                        }
+                    }
+                    val insightsViewModel = androidx.lifecycle.ViewModelProvider(viewModelStore, factory)[com.abhaykrishna.moodmark.data.analytics.ListeningInsightsViewModel::class.java]
+
+                    com.abhaykrishna.moodmark.ui.screens.insights.ListeningInsightsScreen(
+                        viewModel = insightsViewModel,
+                        onBack = { showListeningInsights = false }
+                    )
+                } else if (showListeningHistory) {
 
                     ListeningHistoryScreen(
                         onSongClick = { song ->
@@ -537,7 +586,7 @@ fun MoodMarkNavigation() {
                         playlist = selectedPlaylist!!,
                         playerManager = playerManager,
                         allSongs = songs,
-                        onBack = { selectedPlaylist = null }
+                        onBack = { selectedPlaylistId = null }
                     )
 
                 } else {
@@ -584,7 +633,7 @@ fun MoodMarkNavigation() {
                                     playerManager.play(song)
                                 },
                                 onPlaylistClick = { playlist ->
-                                    selectedPlaylist = playlist
+                                    selectedPlaylistId = playlist.id
                                 },
                                 onMusicOnlyChanged = { musicOnlyEnabled ->
                                     if (musicOnlyEnabled) {
@@ -648,6 +697,9 @@ fun MoodMarkNavigation() {
                             MoreScreen(
                                 onNavigateToHistory = {
                                     showListeningHistory = true
+                                },
+                                onNavigateToInsights = {
+                                    showListeningInsights = true
                                 }
                             )
                         }
@@ -730,12 +782,13 @@ fun MoodMarkNavigation() {
                             MoodMarkTab.entries.forEach { tab ->
 
                                 NavigationBarItem(
-                                    selected = selectedTab == tab && selectedPlaylist == null && !showListeningHistory,
+                                    selected = selectedTab == tab && selectedPlaylistId == null && !showListeningHistory && !showListeningInsights,
 
                                     onClick = {
                                         selectedTab = tab
-                                        selectedPlaylist = null
+                                        selectedPlaylistId = null
                                         showListeningHistory = false
+                                        showListeningInsights = false
                                     },
 
                                     icon = {

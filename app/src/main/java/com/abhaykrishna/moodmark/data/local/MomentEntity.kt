@@ -25,5 +25,8 @@ data class MomentEntity(
     val note: String = "",
 
     // Optional replacement audio URI when original file is moved/missing/renamed
-    val relinkedUri: String? = null
+    val relinkedUri: String? = null,
+
+    // Persistent session mood tag (e.g. "Lifts Me", "Calms Me")
+    val moodTag: String = ""
 )

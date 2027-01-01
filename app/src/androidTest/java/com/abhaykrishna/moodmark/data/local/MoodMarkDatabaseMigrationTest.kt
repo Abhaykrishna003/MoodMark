@@ -492,4 +492,67 @@ class MoodMarkDatabaseMigrationTest {
         db.close()
         dbFile.delete()
     }
+
+    @Test
+    fun testMigration7To8() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(context.cacheDir, "migration-7-8-test.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val configV7 = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.absolutePath)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(7) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS moments (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                            songId INTEGER NOT NULL,
+                            songTitle TEXT NOT NULL,
+                            artist TEXT NOT NULL,
+                            albumId INTEGER NOT NULL,
+                            songUri TEXT NOT NULL,
+                            position INTEGER NOT NULL,
+                            createdAt INTEGER NOT NULL,
+                            note TEXT NOT NULL DEFAULT '',
+                            relinkedUri TEXT
+                        )
+                        """.trimIndent()
+                    )
+                }
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+            })
+            .build()
+
+        val helperV7 = factory.create(configV7)
+        val v7Db = helperV7.writableDatabase
+        v7Db.execSQL("INSERT INTO moments (id, songId, songTitle, artist, albumId, songUri, position, createdAt, note, relinkedUri) VALUES (1, 101, 'Moment 1', 'Artist 1', 1, 'uri:1', 5000, 1000, 'Note 1', 'content://relinked/1')")
+        v7Db.close()
+
+        val configV8 = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.absolutePath)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(8) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {}
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                    if (oldVersion == 7 && newVersion == 8) {
+                        MoodMarkDatabase.MIGRATION_7_8.migrate(db)
+                    }
+                }
+            })
+            .build()
+
+        val helperV8 = factory.create(configV8)
+        val migratedDb = helperV8.writableDatabase
+
+        val cursor = migratedDb.query("SELECT * FROM moments WHERE id = 1")
+        assertTrue(cursor.moveToFirst())
+        assertEquals("Note 1", cursor.getString(cursor.getColumnIndexOrThrow("note")))
+        assertEquals("content://relinked/1", cursor.getString(cursor.getColumnIndexOrThrow("relinkedUri")))
+        assertEquals("", cursor.getString(cursor.getColumnIndexOrThrow("moodTag")))
+        cursor.close()
+
+        migratedDb.close()
+        dbFile.delete()
+    }
 }

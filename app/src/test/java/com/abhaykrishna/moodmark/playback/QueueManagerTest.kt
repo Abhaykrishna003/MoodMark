@@ -151,4 +151,18 @@ class QueueManagerTest {
         assertEquals(0, queueManager.getCurrentIndex())
         assertEquals(listOf("Song X", "Song Y"), queueManager.getUpcomingItems().map { it.item })
     }
+
+    @Test
+    fun testQueuePreservedWhenNotEmpty() {
+        val initialItems = listOf("Song A", "Song B", "Song C").map { QueueItem(item = it) }
+        queueManager.setQueue(initialItems, 1) // Song B playing at index 1
+
+        if (queueManager.isEmpty()) {
+            queueManager.setQueue(listOf("Library Song 1", "Library Song 2").map { QueueItem(item = it) }, 0)
+        }
+
+        assertEquals(3, queueManager.size())
+        assertEquals("Song B", queueManager.getCurrentItem()?.item)
+        assertEquals(1, queueManager.getCurrentIndex())
+    }
 }

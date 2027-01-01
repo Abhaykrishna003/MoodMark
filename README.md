@@ -49,6 +49,12 @@ MoodMark is a premium, futuristic offline music player and personal musical memo
 - **Android Jetpack Media3 & ExoPlayer**: High-performance audio playback with seamless background service lifecycle management and system notification controls.
 - **Advanced Queue Control**: Shuffle, repeat modes (Off, All, One), **Play Next**, and **Time-Fit** intelligent queue generation.
 
+### 📊 Listening Insights Dashboard
+- **Rolling Period Filters**: Analyze listening habits across **7 Days**, **30 Days**, **6 Months**, **1 Year**, and **All Time**.
+- **Overview Statistics**: Track total listening duration, recorded sessions count, and unique songs discovered.
+- **Top Rankings & Charts**: View Top 5 Songs, Top Artists, and a dynamic 7-day/period listening activity bar chart.
+- **Mood Distribution**: Monitor emotional connection to music through aggregated *Lifts Me* and *Calms Me* moment metrics.
+
 ### 📑 Playlists & Queue Management
 - **Custom Playlists**: Create, rename, and delete playlists effortlessly.
 - **Manual Drag-and-Drop Reordering**: Persistent manual song ordering within playlists and queues backed by Room database storage.
@@ -81,6 +87,12 @@ MoodMark is a premium, futuristic offline music player and personal musical memo
 
 ---
 
+## 🔒 Privacy & Offline-First Approach
+- **100% Local Storage**: All music playback, history, moments, and playlists remain securely on your device using Android Room Database.
+- **No Telemetry or Tracking**: MoodMark contains no analytics tracking, cloud data harvesting, or ad networks. Your musical memories are strictly private.
+
+---
+
 ## 🛠️ Technology Stack
 - **Language**: Kotlin
 - **UI Toolkit**: Jetpack Compose & Material 3
@@ -107,10 +119,20 @@ MoodMark is a premium, futuristic offline music player and personal musical memo
 
 ## 📦 Project Structure
 - `com.abhaykrishna.moodmark.playback`: Audio playback engine, `MusicPlayerManager`, `QueueManager`, and Media3 `PlaybackService`.
-- `com.abhaykrishna.moodmark.data`: Room database entities, DAOs, repositories (`MusicRepository`, `PlaylistRepository`, `MomentsRepository`, `HistoryRepository`, `BackupRepository`).
-- `com.abhaykrishna.moodmark.ui`: Jetpack Compose screens (`HomeScreen`, `LibraryScreen`, `MomentsScreen`, `MoreScreen`, `NowPlayingScreen`, `QueueScreen`), navigation, and design system components (`GlassComponents`, `Theme`).
+- `com.abhaykrishna.moodmark.data`: Room database entities, DAOs, repositories (`MusicRepository`, `PlaylistRepository`, `MomentsRepository`, `HistoryRepository`, `BackupRepository`, `ListeningInsightsRepository`).
+- `com.abhaykrishna.moodmark.ui`: Jetpack Compose screens (`HomeScreen`, `LibraryScreen`, `MomentsScreen`, `MoreScreen`, `ListeningInsightsScreen`, `NowPlayingScreen`, `QueueScreen`), navigation, and design system components (`GlassComponents`, `Theme`).
+
+---
+
+## 🚀 Future Roadmap
+See [ROADMAP.md](ROADMAP.md) for upcoming milestones and planned version expansions.
+
+---
+
+## 👤 Author
+Developed by **Abhay Krishna** ([Abhaykrishna003](https://github.com/Abhaykrishna003)).
 
 ---
 
 ## 📄 License
-This project is prepared for publication and personal use.
+This project is prepared for public release and personal use.

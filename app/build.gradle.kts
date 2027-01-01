@@ -4,6 +4,10 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "com.abhaykrishna.moodmark"
 
@@ -82,6 +86,7 @@ dependencies {
 
     // Unit testing
     testImplementation(libs.junit)
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.0")
 
     // Android testing
     androidTestImplementation(libs.ext.junit)
