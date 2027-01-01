@@ -91,5 +91,5 @@ dependencies {
     implementation("androidx.room:room-ktx:2.8.4")
 
 // Room compiler using KSP
-    ksp("androidx.room:room-compiler:2.8.4")
+    ksp("androidx.room:room-compiler:2.8.5")
 }
