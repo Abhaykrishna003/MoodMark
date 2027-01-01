@@ -88,7 +88,7 @@ dependencies {
 
     // Room Database - Local persistent storage
     implementation("androidx.room:room-runtime:2.8.4")
-    implementation("androidx.room:room-ktx:2.8.4")
+    implementation("androidx.room:room-ktx:2.8.5")
 
 // Room compiler using KSP
     ksp("androidx.room:room-compiler:2.8.4")
