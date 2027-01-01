@@ -57,7 +57,7 @@ android {
 
     buildTypes {
         debug {
-            // Restored to original production package ID com.abhaykrishna.moodmark
+            applicationIdSuffix = ".debug"
         }
         release {
             isMinifyEnabled = false
@@ -128,3 +128,5 @@ dependencies {
 // Room compiler using KSP
     ksp("androidx.room:room-compiler:2.8.4")
 }
+
+
