@@ -8,6 +8,21 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+val storeFileEnv = System.getenv("MOODMARK_STORE_FILE")
+val storePasswordEnv = System.getenv("MOODMARK_STORE_PASSWORD")
+val keyAliasEnv = System.getenv("MOODMARK_KEY_ALIAS")
+val keyPasswordEnv = System.getenv("MOODMARK_KEY_PASSWORD")
+
+val hasReleaseSigning = !storeFileEnv.isNullOrEmpty() &&
+        !storePasswordEnv.isNullOrEmpty() &&
+        !keyAliasEnv.isNullOrEmpty() &&
+        !keyPasswordEnv.isNullOrEmpty()
+
+val isReleaseBuild = gradle.startParameter.taskNames.any { it.contains("Release", ignoreCase = true) }
+if (isReleaseBuild && !hasReleaseSigning) {
+    throw GradleException("ERROR: Cannot build production release APK/AAB without valid release signing credentials. Environment variables MOODMARK_STORE_FILE, MOODMARK_STORE_PASSWORD, MOODMARK_KEY_ALIAS, and MOODMARK_KEY_PASSWORD must be configured.")
+}
+
 android {
     namespace = "com.abhaykrishna.moodmark"
 
@@ -22,11 +37,22 @@ android {
         minSdk = 26
         targetSdk = 37
 
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.0.1"
 
         testInstrumentationRunner =
             "androidx.test.runner.AndroidJUnitRunner"
+    }
+
+    if (hasReleaseSigning) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(storeFileEnv)
+                storePassword = storePasswordEnv
+                keyAlias = keyAliasEnv
+                keyPassword = keyPasswordEnv
+            }
+        }
     }
 
     buildTypes {
@@ -39,6 +65,9 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
         }
     }
 

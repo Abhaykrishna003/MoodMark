@@ -146,6 +146,10 @@ fun MoodMarkNavigation() {
         mutableStateOf(MoodMarkTab.HOME)
     }
 
+    var libraryInitialTab by rememberSaveable {
+        mutableStateOf(0)
+    }
+
     var selectedPlaylistId by rememberSaveable {
         mutableStateOf<Long?>(null)
     }
@@ -606,6 +610,10 @@ fun MoodMarkNavigation() {
                                 onNavigateTab = { tab ->
                                     selectedTab = tab
                                 },
+                                onNavigateLibraryTab = { index ->
+                                    libraryInitialTab = index
+                                    selectedTab = MoodMarkTab.LIBRARY
+                                },
                                 onNavigateHistory = {
                                     showListeningHistory = true
                                 },
@@ -629,6 +637,7 @@ fun MoodMarkNavigation() {
                             LibraryScreen(
                                 songs = songs,
                                 favoriteSongs = favoriteSongs,
+                                initialTab = libraryInitialTab,
                                 onSongClick = { song ->
                                     playerManager.play(song)
                                 },
@@ -686,6 +695,12 @@ fun MoodMarkNavigation() {
                                     coroutineScope.launch {
                                         momentsRepository.updateMomentRelink(moment, null)
                                         Toast.makeText(context, "Relink cleared", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+
+                                onUpdateMood = { moment, mood ->
+                                    coroutineScope.launch {
+                                        momentsRepository.updateMomentMood(moment, mood)
                                     }
                                 }
                             )
@@ -785,6 +800,9 @@ fun MoodMarkNavigation() {
                                     selected = selectedTab == tab && selectedPlaylistId == null && !showListeningHistory && !showListeningInsights,
 
                                     onClick = {
+                                        if (tab == MoodMarkTab.LIBRARY) {
+                                            libraryInitialTab = 0
+                                        }
                                         selectedTab = tab
                                         selectedPlaylistId = null
                                         showListeningHistory = false
