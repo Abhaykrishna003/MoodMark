@@ -19,7 +19,6 @@ class PlaylistRepository(
     }
 
     suspend fun addSongToPlaylist(playlistId: Long, song: Song) {
-        val maxOrder = playlistDao.getMaxSortOrder(playlistId) ?: -1
         val entry = PlaylistSongEntity(
             playlistId = playlistId,
             songId = song.id,
@@ -27,16 +26,13 @@ class PlaylistRepository(
             artist = song.artist,
             albumId = song.albumId,
             songUri = song.uri.toString(),
-            duration = song.duration,
-            sortOrder = maxOrder + 1
+            duration = song.duration
         )
-        playlistDao.addSongToPlaylist(entry)
+        playlistDao.addSongToPlaylistAtomic(playlistId, entry)
     }
 
     suspend fun addSongsToPlaylist(playlistId: Long, songs: List<Song>) {
-        var maxOrder = playlistDao.getMaxSortOrder(playlistId) ?: -1
         val entries = songs.map { song ->
-            maxOrder++
             PlaylistSongEntity(
                 playlistId = playlistId,
                 songId = song.id,
@@ -44,11 +40,10 @@ class PlaylistRepository(
                 artist = song.artist,
                 albumId = song.albumId,
                 songUri = song.uri.toString(),
-                duration = song.duration,
-                sortOrder = maxOrder
+                duration = song.duration
             )
         }
-        playlistDao.insertPlaylistSongs(entries)
+        playlistDao.addSongsToPlaylistAtomic(playlistId, entries)
     }
 
     suspend fun updateSongOrder(playlistId: Long, songOrders: List<Pair<Long, Int>>) {

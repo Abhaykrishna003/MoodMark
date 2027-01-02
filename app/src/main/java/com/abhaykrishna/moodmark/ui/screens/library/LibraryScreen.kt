@@ -1,8 +1,11 @@
 package com.abhaykrishna.moodmark.ui.screens.library
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -16,9 +19,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,6 +34,7 @@ import com.abhaykrishna.moodmark.data.repository.PlaylistRepository
 import com.abhaykrishna.moodmark.ui.components.GlassCard
 import com.abhaykrishna.moodmark.ui.components.SongArtwork
 import com.abhaykrishna.moodmark.ui.theme.LocalMoodMarkColors
+import com.abhaykrishna.moodmark.ui.theme.MoodMarkTypography
 import com.abhaykrishna.moodmark.ui.theme.ThemePreferences
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
@@ -72,12 +78,20 @@ fun LibraryScreen(
     var sortOption by remember { mutableStateOf(SongSortOption.RECENTLY_ADDED) }
     var showSortMenu by remember { mutableStateOf(false) }
 
+    BackHandler(enabled = selectedTab != 0) {
+        selectedTab = 0
+    }
+
+    val listState0 = rememberLazyListState()
+    val listState1 = rememberLazyListState()
+    val listState2 = rememberLazyListState()
+    val listState3 = rememberLazyListState()
+    val listState4 = rememberLazyListState()
+
     var showNewPlaylistDialog by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
 
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val secondaryColor = LocalMoodMarkColors.current.secondary
-    val tertiaryColor = LocalMoodMarkColors.current.tertiary
+    val colors = LocalMoodMarkColors.current
 
     // Load playlists
     LaunchedEffect(Unit) {
@@ -86,25 +100,33 @@ fun LibraryScreen(
         }
     }
 
-    val baseSongs = remember(songs, musicOnly, overrideTrigger) {
+    val nonBlockedSongs = remember(songs, themePrefs, overrideTrigger) {
+        songs.filter { !themePrefs.isSongBlocked(it.id) }
+    }
+
+    val nonBlockedFavorites = remember(favoriteSongs, themePrefs, overrideTrigger) {
+        favoriteSongs.filter { !themePrefs.isSongBlocked(it.id) }
+    }
+
+    val baseSongs = remember(nonBlockedSongs, musicOnly, overrideTrigger) {
         if (musicOnly) {
-            songs.filter { song ->
+            nonBlockedSongs.filter { song ->
                 val override = themePrefs.getSongMusicOverride(song.id)
                 if (override != null) override else song.isMusic
             }
         } else {
-            songs
+            nonBlockedSongs
         }
     }
 
-    val baseFavorites = remember(favoriteSongs, musicOnly, overrideTrigger) {
+    val baseFavorites = remember(nonBlockedFavorites, musicOnly, overrideTrigger) {
         if (musicOnly) {
-            favoriteSongs.filter { song ->
+            nonBlockedFavorites.filter { song ->
                 val override = themePrefs.getSongMusicOverride(song.id)
                 if (override != null) override else song.isMusic
             }
         } else {
-            favoriteSongs
+            nonBlockedFavorites
         }
     }
 
@@ -149,9 +171,10 @@ fun LibraryScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .background(colors.background)
             .padding(16.dp)
     ) {
-        // Top Bar & Search
+        // Top Bar & Search (Optimized spacing: ~25-30% reduction in vertical space)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -159,25 +182,26 @@ fun LibraryScreen(
         ) {
             Text(
                 text = "Library",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
+                style = MoodMarkTypography.screenTitle,
+                color = colors.primaryText
             )
 
             IconButton(onClick = { showSortMenu = true }) {
                 Icon(
                     imageVector = Icons.Rounded.Sort,
-                    contentDescription = "Sort",
-                    tint = primaryColor
+                    contentDescription = "Sort library",
+                    tint = colors.primary
                 )
             }
 
             DropdownMenu(
                 expanded = showSortMenu,
-                onDismissRequest = { showSortMenu = false }
+                onDismissRequest = { showSortMenu = false },
+                containerColor = colors.glassSurface
             ) {
                 SongSortOption.entries.forEach { option ->
                     DropdownMenuItem(
-                        text = { Text(option.label) },
+                        text = { Text(option.label, style = MoodMarkTypography.label, color = colors.primaryText) },
                         onClick = {
                             sortOption = option
                             showSortMenu = false
@@ -187,51 +211,65 @@ fun LibraryScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
-            modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Search songs or artists...") },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(52.dp),
+            placeholder = { Text("Search songs or artists...", style = MoodMarkTypography.artistName, color = colors.mutedText) },
             leadingIcon = {
                 Icon(
                     imageVector = Icons.Rounded.Search,
-                    contentDescription = "Search"
+                    contentDescription = "Search",
+                    tint = colors.secondaryText,
+                    modifier = Modifier.size(20.dp)
                 )
             },
             trailingIcon = {
                 if (searchQuery.isNotEmpty()) {
-                    IconButton(onClick = { searchQuery = "" }) {
+                    IconButton(
+                        onClick = { searchQuery = "" },
+                        modifier = Modifier.size(36.dp)
+                    ) {
                         Icon(
                             imageVector = Icons.Rounded.Close,
-                            contentDescription = "Clear"
+                            contentDescription = "Clear search",
+                            tint = colors.secondaryText,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
             },
             shape = RoundedCornerShape(16.dp),
             colors = OutlinedTextFieldDefaults.colors(
-                focusedBorderColor = primaryColor,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outline
+                focusedBorderColor = colors.primary,
+                unfocusedBorderColor = colors.glassBorder,
+                focusedTextColor = colors.primaryText,
+                unfocusedTextColor = colors.primaryText,
+                cursorColor = colors.primary,
+                focusedPlaceholderColor = colors.mutedText,
+                unfocusedPlaceholderColor = colors.mutedText
             ),
             singleLine = true
         )
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         // Music Only Toggle Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(vertical = 4.dp),
+                .padding(vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
                 text = "Music Only Filter",
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color(0xFFB9B1C9)
+                style = MoodMarkTypography.artistName,
+                color = colors.secondaryText
             )
             Switch(
                 checked = musicOnly,
@@ -242,14 +280,15 @@ fun LibraryScreen(
                 },
                 colors = SwitchDefaults.colors(
                     checkedThumbColor = Color.White,
-                    checkedTrackColor = primaryColor,
-                    uncheckedThumbColor = Color(0xFFB9B1C9),
-                    uncheckedTrackColor = Color(0xFF211B2D)
-                )
+                    checkedTrackColor = colors.primary,
+                    uncheckedThumbColor = colors.secondaryText,
+                    uncheckedTrackColor = colors.glassSurface
+                ),
+                modifier = Modifier.scale(0.85f)
             )
         }
 
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         // Tabs
         val tabs = listOf("All", "Downloads", "Albums", "Playlists", "Liked")
@@ -257,7 +296,7 @@ fun LibraryScreen(
             selectedTabIndex = selectedTab,
             edgePadding = 0.dp,
             containerColor = Color.Transparent,
-            contentColor = primaryColor
+            contentColor = colors.primary
         ) {
             tabs.forEachIndexed { index, title ->
                 Tab(
@@ -273,14 +312,15 @@ fun LibraryScreen(
                                 4 -> "Liked (${filteredFavorites.size})"
                                 else -> title
                             },
-                            color = if (selectedTab == index) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant
+                            style = MoodMarkTypography.label,
+                            color = if (selectedTab == index) colors.primary else colors.secondaryText
                         )
                     }
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         // Tab Content
         Box(modifier = Modifier
@@ -297,6 +337,7 @@ fun LibraryScreen(
                         )
                     } else {
                         LazyColumn(
+                            state = listState0,
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 140.dp)
@@ -305,8 +346,7 @@ fun LibraryScreen(
                                 SongRowItem(
                                     song = song,
                                     themePrefs = themePrefs,
-                                    primaryColor = primaryColor,
-                                    tertiaryColor = tertiaryColor,
+                                    colors = colors,
                                     onSongClick = { onSongClick(song) },
                                     onOverrideChanged = { overrideTrigger++ }
                                 )
@@ -324,6 +364,7 @@ fun LibraryScreen(
                         )
                     } else {
                         LazyColumn(
+                            state = listState1,
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 140.dp)
@@ -332,8 +373,7 @@ fun LibraryScreen(
                                 SongRowItem(
                                     song = song,
                                     themePrefs = themePrefs,
-                                    primaryColor = primaryColor,
-                                    tertiaryColor = tertiaryColor,
+                                    colors = colors,
                                     onSongClick = { onSongClick(song) },
                                     onOverrideChanged = { overrideTrigger++ }
                                 )
@@ -349,6 +389,7 @@ fun LibraryScreen(
                         EmptyLibraryMessage("No albums found.")
                     } else {
                         LazyColumn(
+                            state = listState2,
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 140.dp)
@@ -358,14 +399,14 @@ fun LibraryScreen(
                                     Column {
                                         Text(
                                             text = albumName,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            style = MoodMarkTypography.songTitle,
+                                            color = colors.primaryText
                                         )
                                         Spacer(modifier = Modifier.height(2.dp))
                                         Text(
                                             text = "${albumSongs.size} songs • ${albumSongs.firstOrNull()?.artist ?: "Unknown"}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            style = MoodMarkTypography.artistName,
+                                            color = colors.secondaryText
                                         )
                                     }
                                 }
@@ -387,23 +428,24 @@ fun LibraryScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(bottom = 12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
                             shape = RoundedCornerShape(16.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Add,
                                 contentDescription = "New Playlist",
-                                tint = Color.White,
+                                tint = colors.onPrimary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("New Playlist", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("New Playlist", color = colors.onPrimary, fontWeight = FontWeight.Bold)
                         }
 
                         if (playlists.isEmpty()) {
                             EmptyLibraryMessage("No playlists created yet. Tap '+ New Playlist' to create one.")
                         } else {
                             LazyColumn(
+                                state = listState3,
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 contentPadding = PaddingValues(bottom = 140.dp)
@@ -412,8 +454,7 @@ fun LibraryScreen(
                                     PlaylistCard(
                                         playlist = playlist,
                                         playlistRepo = playlistRepo,
-                                        primaryColor = primaryColor,
-                                        secondaryColor = secondaryColor,
+                                        colors = colors,
                                         onClick = { onPlaylistClick(playlist) }
                                     )
                                 }
@@ -424,22 +465,18 @@ fun LibraryScreen(
 
                 // LIKED SONGS
                 4 -> {
-
                     if (filteredFavorites.isEmpty()) {
-
                         EmptyLibraryMessage(
                             if (musicOnly) "No liked music matches 'Music Only' filter."
                             else "No liked songs yet. Tap the heart while listening."
                         )
-
                     } else {
-
                         LazyColumn(
+                            state = listState4,
                             modifier = Modifier.fillMaxSize(),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             contentPadding = PaddingValues(bottom = 140.dp)
                         ) {
-
                             items(
                                 filteredFavorites,
                                 key = { it.id }
@@ -447,8 +484,7 @@ fun LibraryScreen(
                                 SongRowItem(
                                     song = song,
                                     themePrefs = themePrefs,
-                                    primaryColor = primaryColor,
-                                    tertiaryColor = tertiaryColor,
+                                    colors = colors,
                                     onSongClick = { onSongClick(song) },
                                     onOverrideChanged = { overrideTrigger++ }
                                 )
@@ -463,19 +499,20 @@ fun LibraryScreen(
     if (showNewPlaylistDialog) {
         AlertDialog(
             onDismissRequest = { showNewPlaylistDialog = false },
-            containerColor = Color(0xFF171020),
-            title = { Text("Create New Playlist", color = Color.White, fontWeight = FontWeight.Bold) },
+            containerColor = colors.glassSurface,
+            title = { Text("Create New Playlist", style = MoodMarkTypography.sectionHeading, color = colors.primaryText) },
             text = {
                 OutlinedTextField(
                     value = newPlaylistName,
                     onValueChange = { newPlaylistName = it },
-                    placeholder = { Text("Playlist name", color = Color(0xFFB9B1C9)) },
+                    placeholder = { Text("Playlist name", style = MoodMarkTypography.artistName, color = colors.mutedText) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = primaryColor,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.outline,
-                        focusedTextColor = Color.White,
-                        unfocusedTextColor = Color.White
+                        focusedBorderColor = colors.primary,
+                        unfocusedBorderColor = colors.glassBorder,
+                        focusedTextColor = colors.primaryText,
+                        unfocusedTextColor = colors.primaryText,
+                        cursorColor = colors.primary
                     )
                 )
             },
@@ -496,17 +533,34 @@ fun LibraryScreen(
                         }
                     },
                     enabled = newPlaylistName.isNotBlank(),
-                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Text("Create", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Create", color = colors.onPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showNewPlaylistDialog = false }) {
-                    Text("Cancel", color = Color(0xFFB9B1C9))
+                    Text("Cancel", style = MoodMarkTypography.label, color = colors.secondaryText)
                 }
             }
+        )
+    }
+}
+
+@Composable
+fun EmptyLibraryMessage(message: String) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(32.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = message,
+            style = MoodMarkTypography.artistName,
+            color = LocalMoodMarkColors.current.secondaryText,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -515,8 +569,7 @@ fun LibraryScreen(
 fun SongRowItem(
     song: Song,
     themePrefs: ThemePreferences,
-    primaryColor: Color,
-    tertiaryColor: Color,
+    colors: com.abhaykrishna.moodmark.ui.theme.MoodMarkColors,
     onSongClick: () -> Unit,
     onOverrideChanged: () -> Unit
 ) {
@@ -538,8 +591,10 @@ fun SongRowItem(
             ) {
                 Text(
                     text = song.title,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White
+                    style = MoodMarkTypography.songTitle,
+                    color = colors.primaryText,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Row(
@@ -548,18 +603,20 @@ fun SongRowItem(
                 ) {
                     Text(
                         text = song.artist,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MoodMarkTypography.artistName,
+                        color = colors.secondaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
                     )
                     if (currentOverride != null) {
                         Surface(
-                            color = (if (currentOverride) primaryColor else Color(0xFFFF6B6B)).copy(alpha = 0.2f),
+                            color = (if (currentOverride) colors.primary else Color(0xFFFF6B6B)).copy(alpha = 0.2f),
                             shape = RoundedCornerShape(4.dp)
                         ) {
                             Text(
                                 text = if (currentOverride) "Manual: Music" else "Manual: Hidden",
-                                color = if (currentOverride) primaryColor else Color(0xFFFF6B6B),
+                                color = if (currentOverride) colors.primary else Color(0xFFFF6B6B),
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
@@ -574,17 +631,17 @@ fun SongRowItem(
                     Icon(
                         imageVector = Icons.Rounded.MoreVert,
                         contentDescription = "Song Options",
-                        tint = Color(0xFFB9B1C9),
+                        tint = colors.secondaryText,
                         modifier = Modifier.size(20.dp)
                     )
                 }
                 DropdownMenu(
                     expanded = showSongMenu,
                     onDismissRequest = { showSongMenu = false },
-                    containerColor = Color(0xFF211B2D)
+                    containerColor = colors.glassSurface
                 ) {
                     DropdownMenuItem(
-                        text = { Text(if (currentOverride == true) "✓ Mark as Music" else "Mark as Music", color = Color.White) },
+                        text = { Text(if (currentOverride == true) "✓ Mark as Music" else "Mark as Music", style = MoodMarkTypography.label, color = colors.primaryText) },
                         onClick = {
                             showSongMenu = false
                             themePrefs.setSongMusicOverride(song.id, true)
@@ -592,7 +649,7 @@ fun SongRowItem(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text(if (currentOverride == false) "✓ Mark as Not Music" else "Mark as Not Music", color = Color(0xFFFF6B6B)) },
+                        text = { Text(if (currentOverride == false) "✓ Mark as Not Music" else "Mark as Not Music", style = MoodMarkTypography.label, color = Color(0xFFFF6B6B)) },
                         onClick = {
                             showSongMenu = false
                             themePrefs.setSongMusicOverride(song.id, false)
@@ -600,7 +657,7 @@ fun SongRowItem(
                         }
                     )
                     DropdownMenuItem(
-                        text = { Text("Reset to Automatic", color = tertiaryColor) },
+                        text = { Text("Reset to Automatic", style = MoodMarkTypography.label, color = colors.tertiary) },
                         onClick = {
                             showSongMenu = false
                             themePrefs.clearSongMusicOverride(song.id)
@@ -617,8 +674,7 @@ fun SongRowItem(
 fun PlaylistCard(
     playlist: PlaylistEntity,
     playlistRepo: PlaylistRepository,
-    primaryColor: Color,
-    secondaryColor: Color,
+    colors: com.abhaykrishna.moodmark.ui.theme.MoodMarkColors,
     onClick: () -> Unit
 ) {
     val songs by playlistRepo.getSongsForPlaylist(playlist.id).collectAsState(initial = emptyList())
@@ -651,7 +707,7 @@ fun PlaylistCard(
                 )
             } else {
                 Surface(
-                    color = primaryColor.copy(alpha = 0.2f),
+                    color = colors.primary.copy(alpha = 0.2f),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.size(56.dp)
                 ) {
@@ -659,7 +715,7 @@ fun PlaylistCard(
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
                             contentDescription = null,
-                            tint = primaryColor,
+                            tint = colors.primary,
                             modifier = Modifier.size(24.dp)
                         )
                     }
@@ -674,41 +730,24 @@ fun PlaylistCard(
             ) {
                 Text(
                     text = playlist.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
+                    style = MoodMarkTypography.songTitle,
+                    color = colors.primaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = "$songCount ${if (songCount == 1) "song" else "songs"}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = secondaryColor
+                    style = MoodMarkTypography.artistName,
+                    color = colors.secondaryText
                 )
             }
 
             Icon(
                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                 contentDescription = "Open Playlist",
-                tint = primaryColor,
+                tint = colors.primary,
                 modifier = Modifier.size(20.dp)
             )
         }
-    }
-}
-
-@Composable
-fun EmptyLibraryMessage(text: String) {
-    Box(
-        modifier = Modifier.fillMaxSize(),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            modifier = Modifier.padding(24.dp)
-        )
     }
 }

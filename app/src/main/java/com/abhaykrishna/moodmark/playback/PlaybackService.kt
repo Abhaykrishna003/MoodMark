@@ -6,12 +6,17 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.abhaykrishna.moodmark.data.local.MoodMarkDatabase
+import com.abhaykrishna.moodmark.data.model.Song
 import com.abhaykrishna.moodmark.data.repository.HistoryRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class PlaybackService : MediaSessionService() {
+
+    companion object {
+        var adHocNormalQueueBackup: Pair<List<QueueItem<Song>>, Int>? = null
+    }
 
     private var mediaSession: MediaSession? = null
     private lateinit var player: ExoPlayer
@@ -22,6 +27,19 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         player = ExoPlayer.Builder(this).build()
         mediaSession = MediaSession.Builder(this, player).build()
+        android.util.Log.d("MoodMarkPlayer", "PlaybackService: onCreate - ExoPlayer and MediaSession created successfully")
+
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                android.util.Log.d("MoodMarkPlayer", "ExoPlayer onPlaybackStateChanged: state=$playbackState, playWhenReady=${player.playWhenReady}, isPlaying=${player.isPlaying}, mediaItemCount=${player.mediaItemCount}")
+            }
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                android.util.Log.d("MoodMarkPlayer", "ExoPlayer onMediaItemTransition: mediaId=${mediaItem?.mediaId}, uri=${mediaItem?.localConfiguration?.uri}")
+            }
+            override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                android.util.Log.e("MoodMarkPlayer", "ExoPlayer onPlayerError: code=${error.errorCode}, message=${error.message}", error)
+            }
+        })
 
         try {
             val database = MoodMarkDatabase.getDatabase(this)

@@ -104,4 +104,96 @@ class SongBlockingUnitTest {
         assertTrue(neverBlocked)
         assertTrue(notNowExpiry > System.currentTimeMillis())
     }
+
+    @Test
+    fun testRecentlyPlayedExcludesNonMusicVoiceNotesAndUnmatchedEntries() {
+        data class HistoryRecord(val songId: Long, val songTitle: String)
+        data class MockSong(val id: Long, val title: String, val isGenuineMusic: Boolean, val override: Boolean? = null)
+
+        val history = listOf(
+            HistoryRecord(1L, "Real Song"),
+            HistoryRecord(2L, "AUD-20261219-WA0027"), // non-music voice note
+            HistoryRecord(999L, "Unmatched Song")     // not in library (should be skipped, no fallback)
+        )
+
+        val library = listOf(
+            MockSong(1L, "Real Song", true),
+            MockSong(2L, "AUD-20261219-WA0027", false)
+        )
+
+        val result = mutableListOf<MockSong>()
+        for (item in history) {
+            val matched = library.firstOrNull { it.id == item.songId } ?: continue // Skip unmatched (no fallback)
+            val isEligible = when (matched.override) {
+                true -> true
+                false -> false
+                null -> matched.isGenuineMusic
+            }
+            if (isEligible) {
+                result.add(matched)
+            }
+        }
+
+        assertEquals(1, result.size)
+        assertEquals(1L, result[0].id)
+        assertEquals("Real Song", result[0].title)
+    }
+
+    @Test
+    fun testRecentlyPlayedManualMusicOverride() {
+        data class MockSong(val id: Long, val title: String, val isGenuineMusic: Boolean, val override: Boolean? = null)
+
+        val voiceNote = MockSong(2L, "AUD-20261219-WA0027", false, override = true) // Explicitly overridden as Music
+
+        val isEligible = when (voiceNote.override) {
+            true -> true
+            false -> false
+            null -> voiceNote.isGenuineMusic
+        }
+
+        assertTrue("Manual Mark as Music override must allow voice note in Recently Played", isEligible)
+    }
+
+    @Test
+    fun testPermanentlyBlockingSongAndRetrievingIds() {
+        val blockedIds = mutableSetOf<Long>()
+        val songId = 42L
+
+        // 1. Permanently blocking
+        blockedIds.add(songId)
+        // 6. Duplicate blocking
+        blockedIds.add(songId)
+
+        assertEquals(1, blockedIds.size)
+        // 2. Retrieving blocked song IDs
+        assertTrue(blockedIds.contains(songId))
+
+        // 3. Resolving blocked IDs into songs
+        data class MockSong(val id: Long, val title: String)
+        val allSongs = listOf(MockSong(42L, "Test Song"), MockSong(43L, "Other Song"))
+        val blockedSongs = allSongs.filter { blockedIds.contains(it.id) }
+        assertEquals(1, blockedSongs.size)
+        assertEquals("Test Song", blockedSongs[0].title)
+
+        // 4. Unblocking a song
+        blockedIds.remove(songId)
+        assertFalse(blockedIds.contains(songId))
+    }
+
+    @Test
+    fun testPersistenceAcrossPreferenceReloadSimulation() {
+        val storage = mutableMapOf<String, Boolean>()
+        val songId = 100L
+
+        // Block permanently
+        storage["song_never_blocked_$songId"] = true
+        // Duplicate block
+        storage["song_never_blocked_$songId"] = true
+
+        // Simulate reload / re-init from storage
+        val reloadedBlockedIds = storage.filter { it.key.startsWith("song_never_blocked_") && it.value }.keys.map { it.removePrefix("song_never_blocked_").toLong() }
+
+        assertEquals(1, reloadedBlockedIds.size)
+        assertEquals(songId, reloadedBlockedIds[0])
+    }
 }

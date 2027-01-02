@@ -147,13 +147,19 @@ class PlaybackTracker(
         lastTickRealtime = now
 
         if (delta > 0) {
+            val wasQualifiedBefore = currentSession?.checkRecentlyPlayedEligibility() == true
             currentSession?.addPlaybackTime(delta)
             timeSinceLastSave += delta
 
-            if (timeSinceLastSave >= 10_000L) {
-                timeSinceLastSave = 0L
+            val isQualifiedNow = currentSession?.checkRecentlyPlayedEligibility() == true
+
+            // Immediately persist when 3-second Recently Played threshold is crossed, or every 10s of periodic play
+            if ((!wasQualifiedBefore && isQualifiedNow) || timeSinceLastSave >= 10_000L) {
+                if (timeSinceLastSave >= 10_000L) {
+                    timeSinceLastSave = 0L
+                }
                 currentSession?.let { session ->
-                    if (!isFinalized) {
+                    if (!isFinalized && session.checkRecentlyPlayedEligibility()) {
                         historyRepository.saveOrUpdateSession(session)
                     }
                 }
@@ -176,7 +182,7 @@ class PlaybackTracker(
             session.completedPlay = true
         }
 
-        if (session.checkQualification()) {
+        if (session.checkRecentlyPlayedEligibility()) {
             isFinalized = true
             historyRepository.saveOrUpdateSession(session)
         }
@@ -208,7 +214,7 @@ class PlaybackTracker(
         } else {
             stopTicker()
             currentSession?.let { session ->
-                if (!isFinalized && session.checkQualification()) {
+                if (!isFinalized && session.checkRecentlyPlayedEligibility()) {
                     historyRepository.saveOrUpdateSession(session)
                 }
             }
@@ -240,7 +246,7 @@ class PlaybackTracker(
                 if (!isFinalized) {
                     currentSession?.let { session ->
                         session.completedPlay = true
-                        if (session.checkQualification()) {
+                        if (session.checkRecentlyPlayedEligibility()) {
                             isFinalized = true
                             historyRepository.saveOrUpdateSession(session)
                         }

@@ -37,7 +37,13 @@ class MusicPlayerManager(
     private val pendingActions = mutableListOf<() -> Unit>()
     private val registeredListeners = mutableSetOf<Player.Listener>()
     private var isReleased = false
+
     val permissionCoordinator = QueuePermissionCoordinator()
+    val queueCoordinator = PlaybackQueueCoordinator(appContext)
+    val errorRecoveryHandler = PlaybackErrorRecoveryHandler()
+
+    private var savedNormalQueue: List<QueueItem<Song>> = emptyList()
+    private var savedNormalIndex: Int = 0
 
     private val playerListener = object : Player.Listener {
 
@@ -45,8 +51,18 @@ class MusicPlayerManager(
             when (playbackState) {
                 Player.STATE_IDLE -> Log.d("MoodMarkPlayer", "Player idle")
                 Player.STATE_BUFFERING -> Log.d("MoodMarkPlayer", "Buffering audio...")
-                Player.STATE_READY -> Log.d("MoodMarkPlayer", "Audio ready")
-                Player.STATE_ENDED -> Log.d("MoodMarkPlayer", "Playback completed")
+                Player.STATE_READY -> {
+                    mediaController?.let { controller ->
+                        if (controller.isPlaying) {
+                            errorRecoveryHandler.recordSuccessfulPlayback()
+                        }
+                    }
+                    Log.d("MoodMarkPlayer", "Audio ready")
+                }
+                Player.STATE_ENDED -> {
+                    exitAdHocMomentAndRestoreNormalQueue()
+                    Log.d("MoodMarkPlayer", "Playback completed")
+                }
             }
         }
 
@@ -74,13 +90,11 @@ class MusicPlayerManager(
             if (index >= 0) {
                 val song = queue[index].item
                 val themePrefs = ThemePreferences.getInstance(appContext)
-                val musicOnly = themePrefs.isMusicOnly
-                val override = themePrefs.getSongMusicOverride(song.id)
-                val isM = override ?: song.isMusic
                 val isBlocked = themePrefs.isSongBlocked(song.id)
+                val isEligible = queueCoordinator.isSongEligible(song)
 
-                if (isBlocked || (musicOnly && !isM)) {
-                    Log.w("MoodMarkPlayer", "Transitioned to ineligible song ${song.title} (blocked=$isBlocked, musicOnly=$musicOnly, isMusic=$isM). Skipping automatically...")
+                if (isBlocked || !isEligible) {
+                    Log.w("MoodMarkPlayer", "Transitioned to ineligible song ${song.title} (blocked=$isBlocked, eligible=$isEligible). Skipping automatically...")
                     val controller = mediaController
                     if (controller != null) {
                         if (controller.hasNextMediaItem()) {
@@ -106,8 +120,50 @@ class MusicPlayerManager(
         override fun onPlayerError(
             error: androidx.media3.common.PlaybackException
         ) {
-            Log.e("MoodMarkPlayer", "Playback failed: ${error.message}", error)
-            Toast.makeText(appContext, "Playback error: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+            Log.e("MoodMarkPlayer", "Manager Player.Listener onPlayerError: errorCode=${error.errorCodeName}, message=${error.message}", error)
+            if (isAdHocActive()) {
+                Log.w("MoodMarkPlayer", "Ignoring queue error recovery during ad-hoc moment playback")
+                Toast.makeText(appContext, "Playback error during moment: ${error.errorCodeName}", Toast.LENGTH_LONG).show()
+                return
+            }
+
+            val controller = mediaController
+            val hasNext = controller?.hasNextMediaItem() == true
+            val repeatMode = controller?.repeatMode ?: 0
+            val queueSize = queueManager.size()
+            val currentIndex = queueManager.getCurrentIndex()
+
+            val result = errorRecoveryHandler.handlePlaybackError(
+                error.errorCode,
+                hasNext,
+                repeatMode,
+                currentIndex,
+                queueSize
+            )
+
+            Toast.makeText(appContext, result.message, if (result.shouldSkip) Toast.LENGTH_SHORT else Toast.LENGTH_LONG).show()
+
+            if (result.shouldSkip) {
+                if (controller != null) {
+                    if (result.targetIndex >= 0 && result.targetIndex < queueSize) {
+                        queueManager.setCurrentIndex(result.targetIndex)
+                        controller.seekTo(result.targetIndex, 0L)
+                        controller.play()
+                    } else if (hasNext) {
+                        controller.seekToNextMediaItem()
+                        controller.play()
+                    } else if (repeatMode == Player.REPEAT_MODE_ALL && controller.mediaItemCount > 0) {
+                        queueManager.setCurrentIndex(0)
+                        controller.seekTo(0, 0L)
+                        controller.play()
+                    }
+                }
+            } else if (result.stopPlayback) {
+                if (_isAdHocPlaybackActiveFlow.value) {
+                    _isAdHocPlaybackActiveFlow.value = false
+                }
+                controller?.stop()
+            }
         }
     }
 
@@ -131,13 +187,12 @@ class MusicPlayerManager(
                     controller.addListener(playerListener)
                     registeredListeners.add(playerListener)
 
-                    if (!queueManager.isEmpty()) {
-                        syncPlayerQueuePreservingState()
-                    }
+                    // Coordinated path: queue synchronization is driven explicitly by setPlaylist / playQueueItem / session restoration
 
                     val actions = pendingActions.toList()
                     pendingActions.clear()
                     actions.forEach { it() }
+                    Log.d("MoodMarkPlayer", "MediaController connected and ready successfully.")
                 } catch (e: Exception) {
                     Log.e("MoodMarkPlayer", "Failed to connect MediaController", e)
                 }
@@ -167,10 +222,11 @@ class MusicPlayerManager(
             putLong("song_album_id", song.albumId)
             putString("song_uri", song.uri.toString())
             putLong("song_duration", song.duration)
+            putBoolean("song_is_music", song.isMusic)
         }
         return MediaItem.Builder()
             .setUri(song.uri)
-            .setMediaId(queueItem.entryId) // Unique stable queue-entry identifier
+            .setMediaId(queueItem.entryId)
             .setMediaMetadata(
                 androidx.media3.common.MediaMetadata.Builder()
                     .setTitle(song.title)
@@ -202,18 +258,10 @@ class MusicPlayerManager(
 
     fun setPlaylist(songs: List<Song>) {
         permissionCoordinator.clear()
-        val themePrefs = ThemePreferences.getInstance(appContext)
-        val musicOnly = themePrefs.isMusicOnly
-        val eligibleSongs = songs.filter { song ->
-            if (themePrefs.isSongBlocked(song.id)) {
-                false
-            } else if (musicOnly) {
-                val override = themePrefs.getSongMusicOverride(song.id)
-                if (override != null) override else song.isMusic
-            } else {
-                true
-            }
+        if (_isAdHocPlaybackActiveFlow.value) {
+            _isAdHocPlaybackActiveFlow.value = false
         }
+        val eligibleSongs = queueCoordinator.filterEligibleSongs(songs)
         val queueItems = eligibleSongs.map { QueueItem(item = it) }
         queueManager.setQueue(queueItems)
         runWhenReady {
@@ -223,23 +271,13 @@ class MusicPlayerManager(
     }
 
     fun pruneQueueForMusicOnly() {
-        val themePrefs = ThemePreferences.getInstance(appContext)
-        val musicOnly = themePrefs.isMusicOnly
         val queue = queueManager.getQueue()
         if (queue.isEmpty()) return
 
         val currentIndex = queueManager.getCurrentIndex()
         val updatedItems = queue.filterIndexed { index, qi ->
             if (index == currentIndex) return@filterIndexed true
-            val song = qi.item
-            if (themePrefs.isSongBlocked(song.id)) {
-                false
-            } else if (musicOnly) {
-                val override = themePrefs.getSongMusicOverride(song.id)
-                if (override != null) override else song.isMusic
-            } else {
-                true
-            }
+            queueCoordinator.isSongEligible(qi.item)
         }
 
         if (updatedItems.size != queue.size) {
@@ -247,9 +285,14 @@ class MusicPlayerManager(
             val removedEntryIds = queue.map { it.entryId }.toSet() - updatedItems.map { it.entryId }.toSet()
             permissionCoordinator.removeTargets(removedEntryIds)
 
-            queueManager.setQueue(updatedItems)
-            val newIndex = updatedItems.indexOfFirst { it.entryId == currentItem?.entryId }.coerceAtLeast(0)
-            queueManager.setCurrentIndex(newIndex)
+            val newIndex = updatedItems.indexOfFirst { it.entryId == currentItem?.entryId }
+            if (newIndex >= 0) {
+                queueManager.setQueue(updatedItems)
+                queueManager.setCurrentIndex(newIndex)
+            } else {
+                Log.e("MoodMarkPlayer", "pruneQueueForMusicOnly: currentItem not found in updated items - sync failure")
+                return
+            }
 
             runWhenReady {
                 val controller = mediaController ?: return@runWhenReady
@@ -269,12 +312,8 @@ class MusicPlayerManager(
     fun addToQueue(song: Song) {
         val themePrefs = ThemePreferences.getInstance(appContext)
         if (themePrefs.isSongBlocked(song.id)) return
-        val musicOnly = themePrefs.isMusicOnly
-        if (musicOnly) {
-            val override = themePrefs.getSongMusicOverride(song.id)
-            val isMusic = if (override != null) override else song.isMusic
-            if (!isMusic) return
-        }
+        if (!queueCoordinator.isSongEligible(song)) return
+
         val queueItem = QueueItem(item = song)
         queueManager.addToQueue(queueItem)
         runWhenReady {
@@ -287,8 +326,9 @@ class MusicPlayerManager(
     fun playNext(song: Song) {
         val themePrefs = ThemePreferences.getInstance(appContext)
         if (themePrefs.isSongBlocked(song.id)) return
+
         val queueItem = QueueItem(item = song)
-        permissionCoordinator.addManualTarget(queueItem.entryId) // Arm permission for Play Next upon actual playback transition
+        permissionCoordinator.addManualTarget(queueItem.entryId)
         queueManager.playNext(queueItem)
         runWhenReady {
             try {
@@ -333,17 +373,13 @@ class MusicPlayerManager(
             val currentSongId = currentSong?.id
 
             if (currentSongId == songId) {
-                // Current song blocked -> skip immediately or handle empty queue
                 val currentIndex = queueManager.getCurrentIndex()
                 val currentQueueItem = queueManager.getCurrentItem()
                 val entryIdToRemove = currentQueueItem?.entryId
 
                 var nextEligibleIndex = -1
                 for (i in (currentIndex + 1) until queue.size) {
-                    val s = queue[i].item
-                    val override = themePrefs.getSongMusicOverride(s.id)
-                    val isM = override ?: s.isMusic
-                    if (!themePrefs.isSongBlocked(s.id) && (!themePrefs.isMusicOnly || isM)) {
+                    if (queueCoordinator.isSongEligible(queue[i].item)) {
                         nextEligibleIndex = i
                         break
                     }
@@ -351,10 +387,7 @@ class MusicPlayerManager(
 
                 if (nextEligibleIndex == -1 && controller.repeatMode == Player.REPEAT_MODE_ALL) {
                     for (i in 0 until currentIndex) {
-                        val s = queue[i].item
-                        val override = themePrefs.getSongMusicOverride(s.id)
-                        val isM = override ?: s.isMusic
-                        if (!themePrefs.isSongBlocked(s.id) && (!themePrefs.isMusicOnly || isM)) {
+                        if (queueCoordinator.isSongEligible(queue[i].item)) {
                             nextEligibleIndex = i
                             break
                         }
@@ -403,7 +436,6 @@ class MusicPlayerManager(
                     Toast.makeText(appContext, "No eligible songs remaining in queue", Toast.LENGTH_SHORT).show()
                 }
             } else {
-                // Upcoming song blocked -> remove every matching blocked queue occurrence using unique entryId values
                 val indicesToRemove = mutableListOf<Int>()
                 queue.forEachIndexed { idx, qi ->
                     if (qi.item.id == songId) {
@@ -460,18 +492,7 @@ class MusicPlayerManager(
     }
 
     fun setTimeFitQueue(songs: List<Song>) {
-        val themePrefs = ThemePreferences.getInstance(appContext)
-        val musicOnly = themePrefs.isMusicOnly
-        val eligibleSongs = songs.filter { song ->
-            if (themePrefs.isSongBlocked(song.id)) {
-                false
-            } else if (musicOnly) {
-                val override = themePrefs.getSongMusicOverride(song.id)
-                if (override != null) override else song.isMusic
-            } else {
-                true
-            }
-        }
+        val eligibleSongs = queueCoordinator.filterEligibleSongs(songs)
         val queueItems = eligibleSongs.map { QueueItem(item = it) }
         val currentPlayingEntry = queueManager.getCurrentItem()
 
@@ -523,6 +544,10 @@ class MusicPlayerManager(
 
     fun clearQueue() {
         permissionCoordinator.clear()
+        if (_isAdHocPlaybackActiveFlow.value) {
+            _isAdHocPlaybackActiveFlow.value = false
+        }
+        PlaybackService.adHocNormalQueueBackup = null
         queueManager.clearQueue()
         runWhenReady {
             mediaController?.clearMediaItems()
@@ -599,7 +624,6 @@ class MusicPlayerManager(
                     Toast.makeText(appContext, "Shuffle disabled to preserve your custom queue order.", Toast.LENGTH_SHORT).show()
                 }
 
-                // 1. Keep QueueManager as the source of truth
                 val moved = queueManager.moveItem(currentFromIndex, currentToIndex)
                 if (!moved) {
                     Log.e("MoodMarkPlayer", "Failed to update logical queue via QueueManager")
@@ -609,10 +633,8 @@ class MusicPlayerManager(
                     return@runWhenReady
                 }
 
-                // 3. Use MediaController.moveMediaItem() to synchronize the playback timeline
                 controller.moveMediaItem(timelineFrom, timelineTo)
 
-                // 4. Preserve the currently playing song and playback position
                 if (controller.currentMediaItem?.mediaId != currentMediaId && currentMediaId != null) {
                     var targetIdx = -1
                     for (i in 0 until controller.mediaItemCount) {
@@ -636,7 +658,6 @@ class MusicPlayerManager(
                     controller.repeatMode = originalRepeat
                 }
 
-                // 7. Verify that the MediaController timeline matches QueueManager after reordering
                 val updatedQueue = queueManager.getQueue()
                 var timelineMatched = (controller.mediaItemCount == updatedQueue.size)
                 if (timelineMatched) {
@@ -648,7 +669,6 @@ class MusicPlayerManager(
                     }
                 }
 
-                // 8. If synchronization fails, show a clear error message and log the failure
                 if (!timelineMatched) {
                     Log.e("MoodMarkPlayer", "MediaController timeline verification failed after reorder")
                     Toast.makeText(appContext, "Queue synchronization warning: timeline mismatch", Toast.LENGTH_SHORT).show()
@@ -679,11 +699,90 @@ class MusicPlayerManager(
 
     fun isAdHocActive(): Boolean = _isAdHocPlaybackActiveFlow.value
 
+    internal fun resolveCurrentSongFromMediaItem(mediaItem: MediaItem?): Song? {
+        if (mediaItem == null) return null
+        val entryId = mediaItem.mediaId
+        val queue = queueManager.getQueue()
+        val index = queue.indexOfFirst { it.entryId == entryId }
+        if (index >= 0) {
+            return queue[index].item
+        }
+
+        val extras = mediaItem.mediaMetadata.extras
+        val isAdHoc = extras?.getBoolean("is_ad_hoc_moment", false) == true || _isAdHocPlaybackActiveFlow.value
+        if (isAdHoc && extras != null) {
+            val songId = extras.getLong("song_id", 0L)
+            if (songId <= 0L) return null
+
+            val title = extras.getString("song_title") ?: mediaItem.mediaMetadata.title?.toString() ?: return null
+            val artist = extras.getString("song_artist") ?: mediaItem.mediaMetadata.artist?.toString() ?: "Unknown"
+            if (title.isBlank() || artist.isBlank()) return null
+
+            val album = extras.getString("song_album") ?: mediaItem.mediaMetadata.albumTitle?.toString() ?: "Unknown Album"
+            val albumId = extras.getLong("song_album_id", 0L)
+            val uriStr = extras.getString("song_uri") ?: ""
+            if (uriStr.isBlank()) return null
+            val parsedUri = try {
+                Uri.parse(uriStr)
+            } catch (e: Exception) {
+                return null
+            }
+            if (parsedUri.scheme.isNullOrBlank()) return null
+
+            val duration = extras.getLong("song_duration", 0L)
+
+            val isMusic = if (extras.containsKey("song_is_music")) {
+                extras.getBoolean("song_is_music")
+            } else {
+                true
+            }
+
+            val artworkUri = mediaItem.mediaMetadata.artworkUri
+            val standardAlbumArtUri = Uri.parse("content://media/external/audio/albumart/$albumId")
+            val customArt = if (artworkUri != null && artworkUri != standardAlbumArtUri) artworkUri else null
+
+            return Song(
+                id = songId,
+                title = title,
+                artist = artist,
+                album = album,
+                albumId = albumId,
+                duration = duration,
+                uri = parsedUri,
+                isMusic = isMusic,
+                customArtworkUri = customArt
+            )
+        }
+        return null
+    }
+
+    fun exitAdHocMomentAndRestoreNormalQueue() {
+        if (_isAdHocPlaybackActiveFlow.value) {
+            _isAdHocPlaybackActiveFlow.value = false
+            PlaybackService.adHocNormalQueueBackup = null
+            if (savedNormalQueue.isNotEmpty()) {
+                queueManager.setQueue(savedNormalQueue, savedNormalIndex)
+                runWhenReady {
+                    syncPlayerQueuePreservingState()
+                }
+            }
+        }
+    }
+
+    fun playMomentAdHoc(moment: MomentEntity, song: Song?, uri: Uri, position: Long) {
+        playMomentAdHoc(moment, uri, position)
+    }
+
     fun playMomentAdHoc(moment: MomentEntity, uri: Uri, position: Long) {
         Log.d("MoodMarkPlayer", "Playing ad-hoc moment for song: ${moment.songTitle}")
         runWhenReady {
             try {
                 val controller = mediaController ?: return@runWhenReady
+                if (!_isAdHocPlaybackActiveFlow.value) {
+                    savedNormalQueue = queueManager.getQueue()
+                    savedNormalIndex = queueManager.getCurrentIndex()
+                    PlaybackService.adHocNormalQueueBackup = Pair(savedNormalQueue, savedNormalIndex)
+                }
                 _isAdHocPlaybackActiveFlow.value = true
 
                 val extras = android.os.Bundle().apply {
@@ -694,6 +793,7 @@ class MusicPlayerManager(
                     putLong("song_album_id", moment.albumId)
                     putString("song_uri", uri.toString())
                     putLong("song_duration", 0L)
+                    putBoolean("is_ad_hoc_moment", true)
                 }
 
                 val mediaItem = MediaItem.Builder()
@@ -715,6 +815,7 @@ class MusicPlayerManager(
                 controller.play()
             } catch (exception: Exception) {
                 _isAdHocPlaybackActiveFlow.value = false
+                PlaybackService.adHocNormalQueueBackup = null
                 Log.e("MoodMarkPlayer", "Unable to start moment playback", exception)
                 Toast.makeText(appContext, "Unable to play this moment", Toast.LENGTH_SHORT).show()
             }
@@ -722,14 +823,21 @@ class MusicPlayerManager(
     }
 
     fun play(song: Song) {
-        Log.d("MoodMarkPlayer", "Selected song explicitly: ${song.title}")
+        val themePrefs = ThemePreferences.getInstance(appContext)
+        if (themePrefs.isSongBlocked(song.id)) {
+            Log.w("MoodMarkPlayer", "Attempted to play blocked song: ${song.title}")
+            Toast.makeText(appContext, "This song is blocked", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Log.d("MoodMarkPlayer", "play(song) invoked: title='${song.title}', id=${song.id}, uri='${song.uri}'")
+        exitAdHocMomentAndRestoreNormalQueue()
+
         runWhenReady {
             var newItemEntryId: String? = null
             try {
-                val controller = mediaController ?: return@runWhenReady
-                if (_isAdHocPlaybackActiveFlow.value) {
-                    _isAdHocPlaybackActiveFlow.value = false
-                    syncPlayerQueuePreservingState()
+                val controller = mediaController ?: run {
+                    Log.e("MoodMarkPlayer", "play(song) aborted: mediaController is null")
+                    return@runWhenReady
                 }
                 val queue = queueManager.getQueue()
                 val queueItem = queue.firstOrNull { it.item.id == song.id }
@@ -751,13 +859,14 @@ class MusicPlayerManager(
                 controller.play()
             } catch (exception: Exception) {
                 newItemEntryId?.let { permissionCoordinator.removeTarget(it) }
-                Log.e("MoodMarkPlayer", "Unable to start playback", exception)
-                Toast.makeText(appContext, "Unable to play this song", Toast.LENGTH_SHORT).show()
+                Log.e("MoodMarkPlayer", "Exception in play(song): ${exception.message}", exception)
+                Toast.makeText(appContext, "Unable to play this song: ${exception.localizedMessage}", Toast.LENGTH_SHORT).show()
             }
         }
     }
 
     fun playQueueItem(entryId: String) {
+        exitAdHocMomentAndRestoreNormalQueue()
         permissionCoordinator.addManualTarget(entryId)
         runWhenReady {
             try {
@@ -765,13 +874,17 @@ class MusicPlayerManager(
                     permissionCoordinator.removeTarget(entryId)
                     return@runWhenReady
                 }
-                if (_isAdHocPlaybackActiveFlow.value) {
-                    _isAdHocPlaybackActiveFlow.value = false
-                    syncPlayerQueuePreservingState()
-                }
                 val queue = queueManager.getQueue()
                 val index = queue.indexOfFirst { it.entryId == entryId }
                 if (index >= 0) {
+                    val song = queue[index].item
+                    val themePrefs = ThemePreferences.getInstance(appContext)
+                    if (themePrefs.isSongBlocked(song.id)) {
+                        permissionCoordinator.removeTarget(entryId)
+                        Log.w("MoodMarkPlayer", "Attempted to play blocked queue item: ${song.title}")
+                        Toast.makeText(appContext, "This song is blocked", Toast.LENGTH_SHORT).show()
+                        return@runWhenReady
+                    }
                     queueManager.setCurrentIndex(index)
                     var timelineIndex = -1
                     for (i in 0 until controller.mediaItemCount) {
@@ -794,6 +907,126 @@ class MusicPlayerManager(
             } catch (e: Exception) {
                 permissionCoordinator.removeTarget(entryId)
                 Log.e("MoodMarkPlayer", "Failed to play queue item", e)
+            }
+        }
+    }
+
+    fun playQueueItemAtPosition(entryId: String, position: Long) {
+        playQueueItemAtPosition(entryId, position, true)
+    }
+
+    fun playQueueItemAtPosition(entryId: String, position: Long, isPlaying: Boolean) {
+        exitAdHocMomentAndRestoreNormalQueue()
+        permissionCoordinator.addManualTarget(entryId)
+        runWhenReady {
+            try {
+                val controller = mediaController ?: run {
+                    permissionCoordinator.removeTarget(entryId)
+                    return@runWhenReady
+                }
+                val queue = queueManager.getQueue()
+                val index = queue.indexOfFirst { it.entryId == entryId }
+                if (index < 0) {
+                    permissionCoordinator.removeTarget(entryId)
+                    Log.w("MoodMarkPlayer", "playQueueItemAtPosition: entryId $entryId no longer exists in queue")
+                    return@runWhenReady
+                }
+
+                val song = queue[index].item
+                val themePrefs = ThemePreferences.getInstance(appContext)
+                if (themePrefs.isSongBlocked(song.id)) {
+                    permissionCoordinator.removeTarget(entryId)
+                    Log.w("MoodMarkPlayer", "Attempted to play blocked queue item: ${song.title}")
+                    Toast.makeText(appContext, "This song is blocked", Toast.LENGTH_SHORT).show()
+                    return@runWhenReady
+                }
+
+                queueManager.setCurrentIndex(index)
+
+                val expectedQueue = queueManager.getQueue()
+                var isTimelineSynced = controller.mediaItemCount == expectedQueue.size
+                if (isTimelineSynced) {
+                    for (i in 0 until controller.mediaItemCount) {
+                        if (controller.getMediaItemAt(i).mediaId != expectedQueue[i].entryId) {
+                            isTimelineSynced = false
+                            break
+                        }
+                    }
+                }
+
+                if (!isTimelineSynced && expectedQueue.isNotEmpty()) {
+                    Log.d("MoodMarkPlayer", "playQueueItemAtPosition: Controller timeline empty or inconsistent with queue, synchronizing...")
+                    val mediaItems = expectedQueue.map { createMediaItem(it) }
+                    controller.setMediaItems(mediaItems, index, C.TIME_UNSET)
+                }
+
+                var timelineIndex = -1
+                for (i in 0 until controller.mediaItemCount) {
+                    if (controller.getMediaItemAt(i).mediaId == entryId) {
+                        timelineIndex = i
+                        break
+                    }
+                }
+
+                if (timelineIndex < 0) {
+                    permissionCoordinator.removeTarget(entryId)
+                    Log.e("MoodMarkPlayer", "playQueueItemAtPosition: entryId $entryId not found in MediaController timeline")
+                    return@runWhenReady
+                }
+
+                val targetPos = position.coerceAtLeast(0L)
+                controller.playWhenReady = isPlaying
+
+                var hasRestored = false
+                val readinessListener = object : Player.Listener {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (!hasRestored && playbackState == Player.STATE_READY) {
+                            if (controller.currentMediaItem?.mediaId == entryId) {
+                                hasRestored = true
+                                synchronized(this@MusicPlayerManager) {
+                                    controller.removeListener(this)
+                                    registeredListeners.remove(this)
+                                }
+                                controller.seekTo(timelineIndex, targetPos)
+                            }
+                        }
+                    }
+
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                        if (!hasRestored && mediaItem?.mediaId == entryId) {
+                            if (controller.playbackState == Player.STATE_READY) {
+                                hasRestored = true
+                                synchronized(this@MusicPlayerManager) {
+                                    controller.removeListener(this)
+                                    registeredListeners.remove(this)
+                                }
+                                controller.seekTo(timelineIndex, targetPos)
+                            }
+                        }
+                    }
+                }
+
+                synchronized(this) {
+                    registeredListeners.add(readinessListener)
+                    controller.addListener(readinessListener)
+                }
+
+                controller.seekTo(timelineIndex, C.TIME_UNSET)
+                controller.prepare()
+
+                if (controller.playbackState == Player.STATE_READY && controller.currentMediaItem?.mediaId == entryId) {
+                    if (!hasRestored) {
+                        hasRestored = true
+                        synchronized(this) {
+                            controller.removeListener(readinessListener)
+                            registeredListeners.remove(readinessListener)
+                        }
+                        controller.seekTo(timelineIndex, targetPos)
+                    }
+                }
+            } catch (e: Exception) {
+                permissionCoordinator.removeTarget(entryId)
+                Log.e("MoodMarkPlayer", "Failed to play queue item at position", e)
             }
         }
     }
@@ -891,7 +1124,9 @@ class MusicPlayerManager(
 
     fun release() {
         synchronized(this) {
+            if (isReleased) return
             isReleased = true
+            _isAdHocPlaybackActiveFlow.value = false
             permissionCoordinator.clear()
             pendingActions.clear()
             mediaController?.let { controller ->
@@ -912,10 +1147,13 @@ class MusicPlayerManager(
             }
         }
         synchronized(this) {
+            if (isReleased) return
             registeredListeners.add(listener)
             mediaController?.addListener(listener) ?: run {
                 pendingActions.add {
-                    mediaController?.addListener(listener)
+                    if (!isReleased) {
+                        mediaController?.addListener(listener)
+                    }
                 }
             }
         }
@@ -926,40 +1164,25 @@ class MusicPlayerManager(
     ) {
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                val entryId = mediaItem?.mediaId
-                if (entryId != null) {
-                    val queue = queueManager.getQueue()
-                    val index = queue.indexOfFirst { it.entryId == entryId }
-                    if (index >= 0) {
-                        onSongChanged(queue[index].item)
-                    } else {
-                        Log.w("MoodMarkPlayer", "setCurrentSongListener onMediaItemTransition: Unknown mediaId $entryId")
-                    }
-                }
+                onSongChanged(resolveCurrentSongFromMediaItem(mediaItem))
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     mediaController?.let { controller ->
-                        val entryId = controller.currentMediaItem?.mediaId
-                        if (entryId != null) {
-                            val queue = queueManager.getQueue()
-                            val index = queue.indexOfFirst { it.entryId == entryId }
-                            if (index >= 0) {
-                                onSongChanged(queue[index].item)
-                            } else {
-                                Log.w("MoodMarkPlayer", "setCurrentSongListener onPlaybackStateChanged: Unknown mediaId $entryId")
-                            }
-                        }
+                        onSongChanged(resolveCurrentSongFromMediaItem(controller.currentMediaItem))
                     }
                 }
             }
         }
         synchronized(this) {
+            if (isReleased) return
             registeredListeners.add(listener)
             mediaController?.addListener(listener) ?: run {
                 pendingActions.add {
-                    mediaController?.addListener(listener)
+                    if (!isReleased) {
+                        mediaController?.addListener(listener)
+                    }
                 }
             }
         }

@@ -55,7 +55,7 @@ class BackupRepositoryTest {
 
         // Seed data
         database.momentDao().insertMoment(
-            MomentEntity(songId = 1L, songTitle = "Song 1", artist = "Artist 1", albumId = 10L, songUri = "uri:1", position = 5000L, createdAt = 1000L, note = "Memorable moment", relinkedUri = "content://relinked/1")
+            MomentEntity(songId = 1L, songTitle = "Song 1", artist = "Artist 1", albumId = 10L, songUri = "uri:1", position = 5000L, createdAt = 1000L, note = "Memorable moment", relinkedUri = "content://relinked/1", moodTag = "Lifts Me")
         )
         database.favoriteDao().addFavorite(
             FavoriteEntity(songId = 1L, songTitle = "Song 1", artist = "Artist 1", albumId = 10L, songUri = "uri:1", addedAt = 1000L)
@@ -89,6 +89,7 @@ class BackupRepositoryTest {
         assertEquals("Song 1", moments[0].songTitle)
         assertEquals("Memorable moment", moments[0].note)
         assertEquals("content://relinked/1", moments[0].relinkedUri)
+        assertEquals("Lifts Me", moments[0].moodTag)
 
         val favorites = database.favoriteDao().getAllFavoritesList()
         assertEquals(1, favorites.size)
@@ -119,6 +120,7 @@ class BackupRepositoryTest {
         assertEquals(1, moments.size)
         assertEquals("", moments[0].note)
         assertNull(moments[0].relinkedUri)
+        assertEquals("", moments[0].moodTag)
     }
 
     @Test
@@ -150,6 +152,7 @@ class BackupRepositoryTest {
         val moments = database.momentDao().getAllMomentsList()
         assertEquals(1, moments.size)
         assertNull(moments[0].relinkedUri)
+        assertEquals("", moments[0].moodTag)
     }
 
     @Test
@@ -233,14 +236,12 @@ class BackupRepositoryTest {
 
     @Test
     fun testLongOverflowAndUnderflowRejected() = runBlocking {
-        // Long overflow using unquoted numeric token beyond Long.MAX_VALUE
         val overflowJson = "{\"formatVersion\": 1, \"moments\": [{\"id\": 99999999999999999999999999999, \"songId\": 200, \"songTitle\": \"Moment\", \"artist\": \"Artist\", \"albumId\": 2, \"songUri\": \"uri:200\", \"position\": 2000, \"createdAt\": 1000}], \"favorites\": [], \"playlists\": [], \"playlistSongs\": [], \"listeningHistory\": []}"
         tempFile.writeText(overflowJson)
         var uri = Uri.fromFile(tempFile)
         var result = backupRepository.importBackup(context, uri)
         assertTrue(result.isFailure)
 
-        // Long underflow using unquoted numeric token below Long.MIN_VALUE
         val underflowJson = "{\"formatVersion\": 1, \"moments\": [{\"id\": -99999999999999999999999999999, \"songId\": 200, \"songTitle\": \"Moment\", \"artist\": \"Artist\", \"albumId\": 2, \"songUri\": \"uri:200\", \"position\": 2000, \"createdAt\": 1000}], \"favorites\": [], \"playlists\": [], \"playlistSongs\": [], \"listeningHistory\": []}"
         tempFile.writeText(underflowJson)
         uri = Uri.fromFile(tempFile)
@@ -250,8 +251,7 @@ class BackupRepositoryTest {
 
     @Test
     fun testTransactionRollbackOnTriggerFailure() = runBlocking {
-        // 1. Seed identifiable original records in ALL FIVE collections
-        val origMoment = MomentEntity(id = 10L, songId = 100L, songTitle = "Original Moment", artist = "Artist", albumId = 1L, songUri = "uri:100", position = 1000L, createdAt = 1000L, note = "Original Note", relinkedUri = "content://relinked/orig")
+        val origMoment = MomentEntity(id = 10L, songId = 100L, songTitle = "Original Moment", artist = "Artist", albumId = 1L, songUri = "uri:100", position = 1000L, createdAt = 1000L, note = "Original Note", relinkedUri = "content://relinked/orig", moodTag = "Lifts Me")
         val origFavorite = FavoriteEntity(songId = 100L, songTitle = "Original Fav", artist = "Artist", albumId = 1L, songUri = "uri:100", addedAt = 1000L)
         val origPlaylist = PlaylistEntity(id = 10L, name = "Original Playlist", createdAt = 1000L)
         val origPlaylistSong = PlaylistSongEntity(id = 10L, playlistId = 10L, songId = 100L, songTitle = "Original Song", artist = "Artist", albumId = 1L, songUri = "uri:100", duration = 200000L, addedAt = 1000L)
@@ -263,7 +263,6 @@ class BackupRepositoryTest {
         database.playlistDao().addSongToPlaylist(origPlaylistSong)
         database.historyDao().insertHistory(origHistory)
 
-        // 2. Create the test-only SQLite trigger on 'moments' that aborts insertion
         database.openHelper.writableDatabase.execSQL(
             """
             CREATE TRIGGER test_rollback_trigger BEFORE INSERT ON moments
@@ -273,7 +272,6 @@ class BackupRepositoryTest {
             """.trimIndent()
         )
 
-        // 3. Prepare backup payload where playlists insert successfully BEFORE moments fail
         val backupJson = JSONObject().apply {
             put("formatVersion", 1)
             put("appVersion", "1.0")
@@ -300,6 +298,7 @@ class BackupRepositoryTest {
                     put("createdAt", System.currentTimeMillis())
                     put("note", "New Note")
                     put("relinkedUri", "content://relinked/new")
+                    put("moodTag", "Calms Me")
                 })
             })
         }
@@ -307,11 +306,9 @@ class BackupRepositoryTest {
         tempFile.writeText(backupJson.toString())
         val uri = Uri.fromFile(tempFile)
 
-        // 4. Import should fail and trigger atomic transaction rollback
         val result = backupRepository.importBackup(context, uri)
         assertTrue(result.isFailure)
 
-        // 5. Compare complete original entity records across all five collections before and after failed restore
         val moments = database.momentDao().getAllMomentsList()
         assertEquals(1, moments.size)
         assertEquals(origMoment, moments[0])
@@ -331,5 +328,369 @@ class BackupRepositoryTest {
         val history = database.historyDao().getAllHistoryList()
         assertEquals(1, history.size)
         assertEquals(origHistory, history[0])
+    }
+
+    @Test
+    fun testImportValidMoodTagLiftsMe() = runBlocking {
+        val json = "{\"formatVersion\": 1, \"appVersion\": \"1.0\", \"createdAt\": 1000, \"moments\": [{\"id\": 1, \"songId\": 10, \"songTitle\": \"Song\", \"artist\": \"Artist\", \"albumId\": 5, \"songUri\": \"uri:10\", \"position\": 1000, \"createdAt\": 1000, \"note\": \"\", \"moodTag\": \"Lifts Me\"}], \"favorites\": [], \"playlists\": [], \"playlistSongs\": [], \"listeningHistory\": []}"
+        tempFile.writeText(json)
+        val uri = Uri.fromFile(tempFile)
+        val result = backupRepository.importBackup(context, uri)
+        assertTrue(result.isSuccess)
+        assertEquals("Lifts Me", database.momentDao().getAllMomentsList()[0].moodTag)
+    }
+
+    @Test
+    fun testImportValidMoodTagCalmsMe() = runBlocking {
+        val json = "{\"formatVersion\": 1, \"appVersion\": \"1.0\", \"createdAt\": 1000, \"moments\": [{\"id\": 1, \"songId\": 10, \"songTitle\": \"Song\", \"artist\": \"Artist\", \"albumId\": 5, \"songUri\": \"uri:10\", \"position\": 1000, \"createdAt\": 1000, \"note\": \"\", \"moodTag\": \"Calms Me\"}], \"favorites\": [], \"playlists\": [], \"playlistSongs\": [], \"listeningHistory\": []}"
+        tempFile.writeText(json)
+        val uri = Uri.fromFile(tempFile)
+        val result = backupRepository.importBackup(context, uri)
+        assertTrue(result.isSuccess)
+        assertEquals("Calms Me", database.momentDao().getAllMomentsList()[0].moodTag)
+    }
+
+    @Test
+    fun testImportEmptyMoodTag() = runBlocking {
+        val json = "{\"formatVersion\": 1, \"appVersion\": \"1.0\", \"createdAt\": 1000, \"moments\": [{\"id\": 1, \"songId\": 10, \"songTitle\": \"Song\", \"artist\": \"Artist\", \"albumId\": 5, \"songUri\": \"uri:10\", \"position\": 1000, \"createdAt\": 1000, \"note\": \"\", \"moodTag\": \"\"}], \"favorites\": [], \"playlists\": [], \"playlistSongs\": [], \"listeningHistory\": []}"
+        tempFile.writeText(json)
+        val uri = Uri.fromFile(tempFile)
+        val result = backupRepository.importBackup(context, uri)
+        assertTrue(result.isSuccess)
+        assertEquals("", database.momentDao().getAllMomentsList()[0].moodTag)
+    }
+
+    @Test
+    fun testImportMissingMoodTagDefaultsToEmpty() = runBlocking {
+        val json = "{\"formatVersion\": 1, \"appVersion\": \"1.0\", \"createdAt\": 1000, \"moments\": [{\"id\": 1, \"songId\": 10, \"songTitle\": \"Song\", \"artist\": \"Artist\", \"albumId\": 5, \"songUri\": \"uri:10\", \"position\": 1000, \"createdAt\": 1000, \"note\": \"\"}], \"favorites\": [], \"playlists\": [], \"playlistSongs\": [], \"listeningHistory\": []}"
+        tempFile.writeText(json)
+        val uri = Uri.fromFile(tempFile)
+        val result = backupRepository.importBackup(context, uri)
+        assertTrue(result.isSuccess)
+        assertEquals("", database.momentDao().getAllMomentsList()[0].moodTag)
+    }
+
+    @Test
+    fun testImportJsonNullMoodTagDefaultsToEmpty() = runBlocking {
+        val json = "{\"formatVersion\": 1, \"appVersion\": \"1.0\", \"createdAt\": 1000, \"moments\": [{\"id\": 1, \"songId\": 10, \"songTitle\": \"Song\", \"artist\": \"Artist\", \"albumId\": 5, \"songUri\": \"uri:10\", \"position\": 1000, \"createdAt\": 1000, \"note\": \"\", \"moodTag\": null}], \"favorites\": [], \"playlists\": [], \"playlistSongs\": [], \"listeningHistory\": []}"
+        tempFile.writeText(json)
+        val uri = Uri.fromFile(tempFile)
+        val result = backupRepository.importBackup(context, uri)
+        assertTrue(result.isSuccess)
+        assertEquals("", database.momentDao().getAllMomentsList()[0].moodTag)
+    }
+
+    @Test
+    fun testImportInvalidStringMoodTagRejected() = runBlocking {
+        val origMoment = MomentEntity(id = 1L, songId = 100L, songTitle = "M1", artist = "A", albumId = 1L, songUri = "uri:1", position = 1000L, createdAt = 1000L, note = "", moodTag = "")
+        database.momentDao().insertMoment(origMoment)
+        val origMomentsList = database.momentDao().getAllMomentsList()
+        val origFavoritesList = database.favoriteDao().getAllFavoritesList()
+        val origPlaylistsList = database.playlistDao().getAllPlaylistsList()
+        val origPlaylistSongsList = database.playlistDao().getAllPlaylistSongsList()
+        val origHistoryList = database.historyDao().getAllHistoryList()
+
+        val json = "{\"formatVersion\": 1, \"appVersion\": \"1.0\", \"createdAt\": 1000, \"moments\": [{\"id\": 2, \"songId\": 10, \"songTitle\": \"Song\", \"artist\": \"Artist\", \"albumId\": 5, \"songUri\": \"uri:10\", \"position\": 1000, \"createdAt\": 1000, \"note\": \"\", \"moodTag\": \"Excited\"}], \"favorites\": [], \"playlists\": [], \"playlistSongs\": [], \"listeningHistory\": []}"
+        tempFile.writeText(json)
+        val uri = Uri.fromFile(tempFile)
+        val result = backupRepository.importBackup(context, uri)
+        assertTrue(result.isFailure)
+
+        assertEquals(origMomentsList, database.momentDao().getAllMomentsList())
+        assertEquals(origFavoritesList, database.favoriteDao().getAllFavoritesList())
+        assertEquals(origPlaylistsList, database.playlistDao().getAllPlaylistsList())
+        assertEquals(origPlaylistSongsList, database.playlistDao().getAllPlaylistSongsList())
+        assertEquals(origHistoryList, database.historyDao().getAllHistoryList())
+    }
+
+    @Test
+    fun testImportNonStringMoodTagRejected() = runBlocking {
+        val origMoment = MomentEntity(id = 1L, songId = 100L, songTitle = "M1", artist = "A", albumId = 1L, songUri = "uri:1", position = 1000L, createdAt = 1000L, note = "", moodTag = "")
+        database.momentDao().insertMoment(origMoment)
+        val origMomentsList = database.momentDao().getAllMomentsList()
+        val origFavoritesList = database.favoriteDao().getAllFavoritesList()
+        val origPlaylistsList = database.playlistDao().getAllPlaylistsList()
+        val origPlaylistSongsList = database.playlistDao().getAllPlaylistSongsList()
+        val origHistoryList = database.historyDao().getAllHistoryList()
+
+        val json = "{\"formatVersion\": 1, \"appVersion\": \"1.0\", \"createdAt\": 1000, \"moments\": [{\"id\": 2, \"songId\": 10, \"songTitle\": \"Song\", \"artist\": \"Artist\", \"albumId\": 5, \"songUri\": \"uri:10\", \"position\": 1000, \"createdAt\": 1000, \"note\": \"\", \"moodTag\": 12345}], \"favorites\": [], \"playlists\": [], \"playlistSongs\": [], \"listeningHistory\": []}"
+        tempFile.writeText(json)
+        val uri = Uri.fromFile(tempFile)
+        val result = backupRepository.importBackup(context, uri)
+        assertTrue(result.isFailure)
+
+        assertEquals(origMomentsList, database.momentDao().getAllMomentsList())
+        assertEquals(origFavoritesList, database.favoriteDao().getAllFavoritesList())
+        assertEquals(origPlaylistsList, database.playlistDao().getAllPlaylistsList())
+        assertEquals(origPlaylistSongsList, database.playlistDao().getAllPlaylistSongsList())
+        assertEquals(origHistoryList, database.historyDao().getAllHistoryList())
+    }
+
+    @Test
+    fun testImportDuplicateMomentIdRejected() = runBlocking {
+        val origMoment = MomentEntity(id = 1L, songId = 100L, songTitle = "M1", artist = "A", albumId = 1L, songUri = "uri:1", position = 1000L, createdAt = 1000L, note = "")
+        val origFav = FavoriteEntity(songId = 100L, songTitle = "F1", artist = "A", albumId = 1L, songUri = "uri:1", addedAt = 1000L)
+        val origPl = PlaylistEntity(id = 1L, name = "P1", createdAt = 1000L)
+        val origPlSong = PlaylistSongEntity(id = 1L, playlistId = 1L, songId = 100L, songTitle = "S1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, addedAt = 1000L)
+        val origHist = ListeningHistoryEntity(id = 1L, songId = 100L, songTitle = "H1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, playedAt = 1000L, actualPlayTimeMs = 100L, completedPlay = true)
+
+        database.momentDao().insertMoment(origMoment)
+        database.favoriteDao().addFavorite(origFav)
+        database.playlistDao().insertPlaylist(origPl)
+        database.playlistDao().addSongToPlaylist(origPlSong)
+        database.historyDao().insertHistory(origHist)
+
+        val origMomentsList = database.momentDao().getAllMomentsList()
+        val origFavoritesList = database.favoriteDao().getAllFavoritesList()
+        val origPlaylistsList = database.playlistDao().getAllPlaylistsList()
+        val origPlaylistSongsList = database.playlistDao().getAllPlaylistSongsList()
+        val origHistoryList = database.historyDao().getAllHistoryList()
+
+        val json = JSONObject().apply {
+            put("formatVersion", 1)
+            put("appVersion", "1.0")
+            put("createdAt", System.currentTimeMillis())
+            put("moments", JSONArray().apply {
+                put(JSONObject().apply { put("id", 99L); put("songId", 1L); put("songTitle", "Mom 1"); put("artist", "Art"); put("albumId", 1L); put("songUri", "uri:1"); put("position", 100L); put("createdAt", 100L); put("note", "") })
+                put(JSONObject().apply { put("id", 99L); put("songId", 2L); put("songTitle", "Mom 2"); put("artist", "Art"); put("albumId", 1L); put("songUri", "uri:2"); put("position", 100L); put("createdAt", 100L); put("note", "") })
+            })
+            put("favorites", JSONArray())
+            put("playlists", JSONArray())
+            put("playlistSongs", JSONArray())
+            put("listeningHistory", JSONArray())
+        }
+        tempFile.writeText(json.toString())
+        val result = backupRepository.importBackup(context, Uri.fromFile(tempFile))
+        assertTrue(result.isFailure)
+
+        assertEquals(origMomentsList, database.momentDao().getAllMomentsList())
+        assertEquals(origFavoritesList, database.favoriteDao().getAllFavoritesList())
+        assertEquals(origPlaylistsList, database.playlistDao().getAllPlaylistsList())
+        assertEquals(origPlaylistSongsList, database.playlistDao().getAllPlaylistSongsList())
+        assertEquals(origHistoryList, database.historyDao().getAllHistoryList())
+    }
+
+    @Test
+    fun testImportDuplicateFavoriteSongIdRejected() = runBlocking {
+        val origMoment = MomentEntity(id = 1L, songId = 100L, songTitle = "M1", artist = "A", albumId = 1L, songUri = "uri:1", position = 1000L, createdAt = 1000L, note = "")
+        val origFav = FavoriteEntity(songId = 100L, songTitle = "F1", artist = "A", albumId = 1L, songUri = "uri:1", addedAt = 1000L)
+        val origPl = PlaylistEntity(id = 1L, name = "P1", createdAt = 1000L)
+        val origPlSong = PlaylistSongEntity(id = 1L, playlistId = 1L, songId = 100L, songTitle = "S1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, addedAt = 1000L)
+        val origHist = ListeningHistoryEntity(id = 1L, songId = 100L, songTitle = "H1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, playedAt = 1000L, actualPlayTimeMs = 100L, completedPlay = true)
+
+        database.momentDao().insertMoment(origMoment)
+        database.favoriteDao().addFavorite(origFav)
+        database.playlistDao().insertPlaylist(origPl)
+        database.playlistDao().addSongToPlaylist(origPlSong)
+        database.historyDao().insertHistory(origHist)
+
+        val origMomentsList = database.momentDao().getAllMomentsList()
+        val origFavoritesList = database.favoriteDao().getAllFavoritesList()
+        val origPlaylistsList = database.playlistDao().getAllPlaylistsList()
+        val origPlaylistSongsList = database.playlistDao().getAllPlaylistSongsList()
+        val origHistoryList = database.historyDao().getAllHistoryList()
+
+        val json = JSONObject().apply {
+            put("formatVersion", 1)
+            put("appVersion", "1.0")
+            put("createdAt", System.currentTimeMillis())
+            put("moments", JSONArray())
+            put("favorites", JSONArray().apply {
+                put(JSONObject().apply { put("songId", 99L); put("songTitle", "Fav 1"); put("artist", "Art"); put("albumId", 1L); put("songUri", "uri:1"); put("addedAt", 100L) })
+                put(JSONObject().apply { put("songId", 99L); put("songTitle", "Fav 2"); put("artist", "Art"); put("albumId", 1L); put("songUri", "uri:2"); put("addedAt", 100L) })
+            })
+            put("playlists", JSONArray())
+            put("playlistSongs", JSONArray())
+            put("listeningHistory", JSONArray())
+        }
+        tempFile.writeText(json.toString())
+        val result = backupRepository.importBackup(context, Uri.fromFile(tempFile))
+        assertTrue(result.isFailure)
+
+        assertEquals(origMomentsList, database.momentDao().getAllMomentsList())
+        assertEquals(origFavoritesList, database.favoriteDao().getAllFavoritesList())
+        assertEquals(origPlaylistsList, database.playlistDao().getAllPlaylistsList())
+        assertEquals(origPlaylistSongsList, database.playlistDao().getAllPlaylistSongsList())
+        assertEquals(origHistoryList, database.historyDao().getAllHistoryList())
+    }
+
+    @Test
+    fun testImportDuplicatePlaylistIdRejected() = runBlocking {
+        val origMoment = MomentEntity(id = 1L, songId = 100L, songTitle = "M1", artist = "A", albumId = 1L, songUri = "uri:1", position = 1000L, createdAt = 1000L, note = "")
+        val origFav = FavoriteEntity(songId = 100L, songTitle = "F1", artist = "A", albumId = 1L, songUri = "uri:1", addedAt = 1000L)
+        val origPl = PlaylistEntity(id = 1L, name = "P1", createdAt = 1000L)
+        val origPlSong = PlaylistSongEntity(id = 1L, playlistId = 1L, songId = 100L, songTitle = "S1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, addedAt = 1000L)
+        val origHist = ListeningHistoryEntity(id = 1L, songId = 100L, songTitle = "H1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, playedAt = 1000L, actualPlayTimeMs = 100L, completedPlay = true)
+
+        database.momentDao().insertMoment(origMoment)
+        database.favoriteDao().addFavorite(origFav)
+        database.playlistDao().insertPlaylist(origPl)
+        database.playlistDao().addSongToPlaylist(origPlSong)
+        database.historyDao().insertHistory(origHist)
+
+        val origMomentsList = database.momentDao().getAllMomentsList()
+        val origFavoritesList = database.favoriteDao().getAllFavoritesList()
+        val origPlaylistsList = database.playlistDao().getAllPlaylistsList()
+        val origPlaylistSongsList = database.playlistDao().getAllPlaylistSongsList()
+        val origHistoryList = database.historyDao().getAllHistoryList()
+
+        val json = JSONObject().apply {
+            put("formatVersion", 1)
+            put("appVersion", "1.0")
+            put("createdAt", System.currentTimeMillis())
+            put("moments", JSONArray())
+            put("favorites", JSONArray())
+            put("playlists", JSONArray().apply {
+                put(JSONObject().apply { put("id", 50L); put("name", "Pl 1"); put("createdAt", 100L) })
+                put(JSONObject().apply { put("id", 50L); put("name", "Pl 2"); put("createdAt", 100L) })
+            })
+            put("playlistSongs", JSONArray())
+            put("listeningHistory", JSONArray())
+        }
+        tempFile.writeText(json.toString())
+        val result = backupRepository.importBackup(context, Uri.fromFile(tempFile))
+        assertTrue(result.isFailure)
+
+        assertEquals(origMomentsList, database.momentDao().getAllMomentsList())
+        assertEquals(origFavoritesList, database.favoriteDao().getAllFavoritesList())
+        assertEquals(origPlaylistsList, database.playlistDao().getAllPlaylistsList())
+        assertEquals(origPlaylistSongsList, database.playlistDao().getAllPlaylistSongsList())
+        assertEquals(origHistoryList, database.historyDao().getAllHistoryList())
+    }
+
+    @Test
+    fun testImportDuplicatePlaylistSongIdRejected() = runBlocking {
+        val origMoment = MomentEntity(id = 1L, songId = 100L, songTitle = "M1", artist = "A", albumId = 1L, songUri = "uri:1", position = 1000L, createdAt = 1000L, note = "")
+        val origFav = FavoriteEntity(songId = 100L, songTitle = "F1", artist = "A", albumId = 1L, songUri = "uri:1", addedAt = 1000L)
+        val origPl = PlaylistEntity(id = 1L, name = "P1", createdAt = 1000L)
+        val origPlSong = PlaylistSongEntity(id = 1L, playlistId = 1L, songId = 100L, songTitle = "S1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, addedAt = 1000L)
+        val origHist = ListeningHistoryEntity(id = 1L, songId = 100L, songTitle = "H1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, playedAt = 1000L, actualPlayTimeMs = 100L, completedPlay = true)
+
+        database.momentDao().insertMoment(origMoment)
+        database.favoriteDao().addFavorite(origFav)
+        database.playlistDao().insertPlaylist(origPl)
+        database.playlistDao().addSongToPlaylist(origPlSong)
+        database.historyDao().insertHistory(origHist)
+
+        val origMomentsList = database.momentDao().getAllMomentsList()
+        val origFavoritesList = database.favoriteDao().getAllFavoritesList()
+        val origPlaylistsList = database.playlistDao().getAllPlaylistsList()
+        val origPlaylistSongsList = database.playlistDao().getAllPlaylistSongsList()
+        val origHistoryList = database.historyDao().getAllHistoryList()
+
+        val json = JSONObject().apply {
+            put("formatVersion", 1)
+            put("appVersion", "1.0")
+            put("createdAt", System.currentTimeMillis())
+            put("moments", JSONArray())
+            put("favorites", JSONArray())
+            put("playlists", JSONArray().apply {
+                put(JSONObject().apply { put("id", 1L); put("name", "Pl 1"); put("createdAt", 100L) })
+            })
+            put("playlistSongs", JSONArray().apply {
+                put(JSONObject().apply { put("id", 77L); put("playlistId", 1L); put("songId", 10L); put("songTitle", "S1"); put("artist", "Art"); put("albumId", 1L); put("songUri", "uri:1"); put("duration", 100L); put("addedAt", 100L); put("sortOrder", 0) })
+                put(JSONObject().apply { put("id", 77L); put("playlistId", 1L); put("songId", 11L); put("songTitle", "S2"); put("artist", "Art"); put("albumId", 1L); put("songUri", "uri:2"); put("duration", 100L); put("addedAt", 100L); put("sortOrder", 1) })
+            })
+            put("listeningHistory", JSONArray())
+        }
+        tempFile.writeText(json.toString())
+        val result = backupRepository.importBackup(context, Uri.fromFile(tempFile))
+        assertTrue(result.isFailure)
+
+        assertEquals(origMomentsList, database.momentDao().getAllMomentsList())
+        assertEquals(origFavoritesList, database.favoriteDao().getAllFavoritesList())
+        assertEquals(origPlaylistsList, database.playlistDao().getAllPlaylistsList())
+        assertEquals(origPlaylistSongsList, database.playlistDao().getAllPlaylistSongsList())
+        assertEquals(origHistoryList, database.historyDao().getAllHistoryList())
+    }
+
+    @Test
+    fun testImportDuplicatePlaylistSongPairRejected() = runBlocking {
+        val origMoment = MomentEntity(id = 1L, songId = 100L, songTitle = "M1", artist = "A", albumId = 1L, songUri = "uri:1", position = 1000L, createdAt = 1000L, note = "")
+        val origFav = FavoriteEntity(songId = 100L, songTitle = "F1", artist = "A", albumId = 1L, songUri = "uri:1", addedAt = 1000L)
+        val origPl = PlaylistEntity(id = 1L, name = "P1", createdAt = 1000L)
+        val origPlSong = PlaylistSongEntity(id = 1L, playlistId = 1L, songId = 100L, songTitle = "S1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, addedAt = 1000L)
+        val origHist = ListeningHistoryEntity(id = 1L, songId = 100L, songTitle = "H1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, playedAt = 1000L, actualPlayTimeMs = 100L, completedPlay = true)
+
+        database.momentDao().insertMoment(origMoment)
+        database.favoriteDao().addFavorite(origFav)
+        database.playlistDao().insertPlaylist(origPl)
+        database.playlistDao().addSongToPlaylist(origPlSong)
+        database.historyDao().insertHistory(origHist)
+
+        val origMomentsList = database.momentDao().getAllMomentsList()
+        val origFavoritesList = database.favoriteDao().getAllFavoritesList()
+        val origPlaylistsList = database.playlistDao().getAllPlaylistsList()
+        val origPlaylistSongsList = database.playlistDao().getAllPlaylistSongsList()
+        val origHistoryList = database.historyDao().getAllHistoryList()
+
+        val json = JSONObject().apply {
+            put("formatVersion", 1)
+            put("appVersion", "1.0")
+            put("createdAt", System.currentTimeMillis())
+            put("moments", JSONArray())
+            put("favorites", JSONArray())
+            put("playlists", JSONArray().apply {
+                put(JSONObject().apply { put("id", 1L); put("name", "Pl 1"); put("createdAt", 100L) })
+            })
+            put("playlistSongs", JSONArray().apply {
+                put(JSONObject().apply { put("id", 77L); put("playlistId", 1L); put("songId", 10L); put("songTitle", "S1"); put("artist", "Art"); put("albumId", 1L); put("songUri", "uri:1"); put("duration", 100L); put("addedAt", 100L); put("sortOrder", 0) })
+                put(JSONObject().apply { put("id", 78L); put("playlistId", 1L); put("songId", 10L); put("songTitle", "S1 dup"); put("artist", "Art"); put("albumId", 1L); put("songUri", "uri:1"); put("duration", 100L); put("addedAt", 100L); put("sortOrder", 1) })
+            })
+            put("listeningHistory", JSONArray())
+        }
+        tempFile.writeText(json.toString())
+        val result = backupRepository.importBackup(context, Uri.fromFile(tempFile))
+        assertTrue(result.isFailure)
+
+        assertEquals(origMomentsList, database.momentDao().getAllMomentsList())
+        assertEquals(origFavoritesList, database.favoriteDao().getAllFavoritesList())
+        assertEquals(origPlaylistsList, database.playlistDao().getAllPlaylistsList())
+        assertEquals(origPlaylistSongsList, database.playlistDao().getAllPlaylistSongsList())
+        assertEquals(origHistoryList, database.historyDao().getAllHistoryList())
+    }
+
+    @Test
+    fun testImportDuplicateListeningHistoryIdRejected() = runBlocking {
+        val origMoment = MomentEntity(id = 1L, songId = 100L, songTitle = "M1", artist = "A", albumId = 1L, songUri = "uri:1", position = 1000L, createdAt = 1000L, note = "")
+        val origFav = FavoriteEntity(songId = 100L, songTitle = "F1", artist = "A", albumId = 1L, songUri = "uri:1", addedAt = 1000L)
+        val origPl = PlaylistEntity(id = 1L, name = "P1", createdAt = 1000L)
+        val origPlSong = PlaylistSongEntity(id = 1L, playlistId = 1L, songId = 100L, songTitle = "S1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, addedAt = 100L)
+        val origHist = ListeningHistoryEntity(id = 1L, songId = 100L, songTitle = "H1", artist = "A", albumId = 1L, songUri = "uri:1", duration = 100L, playedAt = 1000L, actualPlayTimeMs = 100L, completedPlay = true)
+
+        database.momentDao().insertMoment(origMoment)
+        database.favoriteDao().addFavorite(origFav)
+        database.playlistDao().insertPlaylist(origPl)
+        database.playlistDao().addSongToPlaylist(origPlSong)
+        database.historyDao().insertHistory(origHist)
+
+        val origMomentsList = database.momentDao().getAllMomentsList()
+        val origFavoritesList = database.favoriteDao().getAllFavoritesList()
+        val origPlaylistsList = database.playlistDao().getAllPlaylistsList()
+        val origPlaylistSongsList = database.playlistDao().getAllPlaylistSongsList()
+        val origHistoryList = database.historyDao().getAllHistoryList()
+
+        val json = JSONObject().apply {
+            put("formatVersion", 1)
+            put("appVersion", "1.0")
+            put("createdAt", System.currentTimeMillis())
+            put("moments", JSONArray())
+            put("favorites", JSONArray())
+            put("playlists", JSONArray())
+            put("playlistSongs", JSONArray())
+            put("listeningHistory", JSONArray().apply {
+                put(JSONObject().apply { put("id", 88L); put("songId", 1L); put("songTitle", "H1"); put("artist", "Art"); put("albumId", 1L); put("songUri", "uri:1"); put("duration", 100L); put("playedAt", 100L); put("actualPlayTimeMs", 100L); put("completedPlay", true) })
+                put(JSONObject().apply { put("id", 88L); put("songId", 2L); put("songTitle", "H2"); put("artist", "Art"); put("albumId", 1L); put("songUri", "uri:2"); put("duration", 100L); put("playedAt", 100L); put("actualPlayTimeMs", 100L); put("completedPlay", true) })
+            })
+        }
+        tempFile.writeText(json.toString())
+        val result = backupRepository.importBackup(context, Uri.fromFile(tempFile))
+        assertTrue(result.isFailure)
+
+        assertEquals(origMomentsList, database.momentDao().getAllMomentsList())
+        assertEquals(origFavoritesList, database.favoriteDao().getAllFavoritesList())
+        assertEquals(origPlaylistsList, database.playlistDao().getAllPlaylistsList())
+        assertEquals(origPlaylistSongsList, database.playlistDao().getAllPlaylistSongsList())
+        assertEquals(origHistoryList, database.historyDao().getAllHistoryList())
     }
 }

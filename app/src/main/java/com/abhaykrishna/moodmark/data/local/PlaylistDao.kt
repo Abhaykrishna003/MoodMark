@@ -22,6 +22,9 @@ interface PlaylistDao {
     @Query("SELECT * FROM playlists ORDER BY createdAt DESC")
     suspend fun getAllPlaylistsList(): List<PlaylistEntity>
 
+    @Query("SELECT * FROM playlists WHERE id = :playlistId")
+    suspend fun getPlaylistById(playlistId: Long): PlaylistEntity?
+
     @Query("SELECT * FROM playlist_songs WHERE playlistId = :playlistId ORDER BY sortOrder ASC, addedAt DESC")
     fun getSongsForPlaylist(playlistId: Long): Flow<List<PlaylistSongEntity>>
 
@@ -33,6 +36,25 @@ interface PlaylistDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertPlaylistSongs(songs: List<PlaylistSongEntity>)
+
+    @Transaction
+    suspend fun addSongToPlaylistAtomic(playlistId: Long, entry: PlaylistSongEntity): Long {
+        val playlist = getPlaylistById(playlistId) ?: throw IllegalArgumentException("Playlist with id $playlistId does not exist.")
+        val maxOrder = getMaxSortOrder(playlist.id) ?: -1
+        val updatedEntry = entry.copy(playlistId = playlist.id, sortOrder = maxOrder + 1)
+        return addSongToPlaylist(updatedEntry)
+    }
+
+    @Transaction
+    suspend fun addSongsToPlaylistAtomic(playlistId: Long, entries: List<PlaylistSongEntity>) {
+        val playlist = getPlaylistById(playlistId) ?: throw IllegalArgumentException("Playlist with id $playlistId does not exist.")
+        var maxOrder = getMaxSortOrder(playlist.id) ?: -1
+        val updatedEntries = entries.map { entry ->
+            maxOrder++
+            entry.copy(playlistId = playlist.id, sortOrder = maxOrder)
+        }
+        insertPlaylistSongs(updatedEntries)
+    }
 
     @Query("SELECT MAX(sortOrder) FROM playlist_songs WHERE playlistId = :playlistId")
     suspend fun getMaxSortOrder(playlistId: Long): Int?
@@ -50,8 +72,17 @@ interface PlaylistDao {
     @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId AND songId = :songId")
     suspend fun removeSongFromPlaylist(playlistId: Long, songId: Long)
 
+    @Query("DELETE FROM playlist_songs WHERE playlistId = :playlistId")
+    suspend fun deleteSongsForPlaylist(playlistId: Long)
+
     @Query("DELETE FROM playlists WHERE id = :playlistId")
-    suspend fun deletePlaylist(playlistId: Long)
+    suspend fun deletePlaylistEntity(playlistId: Long)
+
+    @Transaction
+    suspend fun deletePlaylist(playlistId: Long) {
+        deleteSongsForPlaylist(playlistId)
+        deletePlaylistEntity(playlistId)
+    }
 
     @Query("DELETE FROM playlists")
     suspend fun deleteAllPlaylists()

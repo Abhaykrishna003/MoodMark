@@ -41,6 +41,12 @@ class MomentsRepository(
         momentDao.updateMoment(updated)
     }
 
+    // Update persistent mood tag for a moment
+    suspend fun updateMomentMood(moment: MomentEntity, moodTag: String) {
+        val updated = moment.copy(moodTag = moodTag)
+        momentDao.updateMoment(updated)
+    }
+
     // Delete a selected Moment
     suspend fun deleteMoment(moment: MomentEntity) {
         momentDao.deleteMoment(moment)

@@ -6,10 +6,23 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 
 val LocalThemePalette = compositionLocalOf { MoodMarkThemePalette.AURA_VIOLET }
 
 data class MoodMarkColors(
+    val background: Color,
+    val backgroundSecondary: Color,
+    val glassSurface: Color,
+    val glassBorder: Color,
+    val primaryText: Color,
+    val secondaryText: Color,
+    val mutedText: Color,
+    val artworkPlaceholder: Color,
+    val miniPlayerSurface: Color,
+    val chipSelected: Color,
+    val chipUnselected: Color,
     val primary: Color,
     val secondary: Color,
     val tertiary: Color,
@@ -20,8 +33,52 @@ data class MoodMarkColors(
     val onSecondary: Color
 )
 
+object MoodMarkTypography {
+    val screenTitle = androidx.compose.ui.text.TextStyle(
+        fontSize = 28.sp,
+        fontWeight = FontWeight.Bold,
+        color = PrimaryText
+    )
+    val sectionHeading = androidx.compose.ui.text.TextStyle(
+        fontSize = 18.sp,
+        fontWeight = FontWeight.Bold,
+        color = PrimaryText
+    )
+    val songTitle = androidx.compose.ui.text.TextStyle(
+        fontSize = 14.sp,
+        fontWeight = FontWeight.Bold,
+        color = PrimaryText
+    )
+    val artistName = androidx.compose.ui.text.TextStyle(
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Normal,
+        color = SecondaryText
+    )
+    val label = androidx.compose.ui.text.TextStyle(
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = SecondaryText
+    )
+    val secondaryInfo = androidx.compose.ui.text.TextStyle(
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Normal,
+        color = MutedText
+    )
+}
+
 val LocalMoodMarkColors = staticCompositionLocalOf {
     MoodMarkColors(
+        background = Background,
+        backgroundSecondary = BackgroundSecondary,
+        glassSurface = GlassSurface,
+        glassBorder = GlassBorder,
+        primaryText = PrimaryText,
+        secondaryText = SecondaryText,
+        mutedText = MutedText,
+        artworkPlaceholder = Color(0xFF171020),
+        miniPlayerSurface = Color(0xFF211B2D).copy(alpha = 0.94f),
+        chipSelected = PrimaryViolet.copy(alpha = 0.25f),
+        chipUnselected = Color(0xFF2E2240).copy(alpha = 0.8f),
         primary = PrimaryViolet,
         secondary = SecondaryLavender,
         tertiary = MomentAmber,
@@ -124,6 +181,17 @@ fun getPaletteColorScheme(palette: MoodMarkThemePalette) = when (palette) {
 
 fun getMoodMarkColors(palette: MoodMarkThemePalette): MoodMarkColors = when (palette) {
     MoodMarkThemePalette.AURA_VIOLET -> MoodMarkColors(
+        background = Background,
+        backgroundSecondary = BackgroundSecondary,
+        glassSurface = GlassSurface,
+        glassBorder = GlassBorder,
+        primaryText = PrimaryText,
+        secondaryText = SecondaryText,
+        mutedText = MutedText,
+        artworkPlaceholder = Color(0xFF171020),
+        miniPlayerSurface = Color(0xFF211B2D).copy(alpha = 0.94f),
+        chipSelected = PrimaryViolet.copy(alpha = 0.25f),
+        chipUnselected = Color(0xFF2E2240).copy(alpha = 0.8f),
         primary = PrimaryViolet,
         secondary = SecondaryLavender,
         tertiary = MomentAmber,
@@ -134,6 +202,17 @@ fun getMoodMarkColors(palette: MoodMarkThemePalette): MoodMarkColors = when (pal
         onSecondary = Color.Black
     )
     MoodMarkThemePalette.OCEAN_BLUE -> MoodMarkColors(
+        background = Background,
+        backgroundSecondary = BackgroundSecondary,
+        glassSurface = GlassSurface,
+        glassBorder = GlassBorder,
+        primaryText = PrimaryText,
+        secondaryText = SecondaryText,
+        mutedText = MutedText,
+        artworkPlaceholder = Color(0xFF1E3A8A).copy(alpha = 0.35f),
+        miniPlayerSurface = Color(0xFF1E293B).copy(alpha = 0.94f),
+        chipSelected = Color(0xFF2563EB).copy(alpha = 0.25f),
+        chipUnselected = Color(0xFF1E293B).copy(alpha = 0.8f),
         primary = Color(0xFF2563EB),
         secondary = Color(0xFF93C5FD),
         tertiary = Color(0xFF38BDF8),
@@ -144,6 +223,17 @@ fun getMoodMarkColors(palette: MoodMarkThemePalette): MoodMarkColors = when (pal
         onSecondary = Color.Black
     )
     MoodMarkThemePalette.FOREST_GREEN -> MoodMarkColors(
+        background = Background,
+        backgroundSecondary = BackgroundSecondary,
+        glassSurface = GlassSurface,
+        glassBorder = GlassBorder,
+        primaryText = PrimaryText,
+        secondaryText = SecondaryText,
+        mutedText = MutedText,
+        artworkPlaceholder = Color(0xFF065F46).copy(alpha = 0.35f),
+        miniPlayerSurface = Color(0xFF064E3B).copy(alpha = 0.94f),
+        chipSelected = Color(0xFF047857).copy(alpha = 0.25f),
+        chipUnselected = Color(0xFF064E3B).copy(alpha = 0.8f),
         primary = Color(0xFF047857),
         secondary = Color(0xFF6EE7B7),
         tertiary = Color(0xFFFBBF24),
@@ -154,6 +244,17 @@ fun getMoodMarkColors(palette: MoodMarkThemePalette): MoodMarkColors = when (pal
         onSecondary = Color.Black
     )
     MoodMarkThemePalette.ROSE -> MoodMarkColors(
+        background = Background,
+        backgroundSecondary = BackgroundSecondary,
+        glassSurface = GlassSurface,
+        glassBorder = GlassBorder,
+        primaryText = PrimaryText,
+        secondaryText = SecondaryText,
+        mutedText = MutedText,
+        artworkPlaceholder = Color(0xFF881337).copy(alpha = 0.35f),
+        miniPlayerSurface = Color(0xFF4C0519).copy(alpha = 0.94f),
+        chipSelected = Color(0xFFE11D48).copy(alpha = 0.25f),
+        chipUnselected = Color(0xFF4C0519).copy(alpha = 0.8f),
         primary = Color(0xFFE11D48),
         secondary = Color(0xFFFDA4AF),
         tertiary = Color(0xFFFB7185),
@@ -164,6 +265,17 @@ fun getMoodMarkColors(palette: MoodMarkThemePalette): MoodMarkColors = when (pal
         onSecondary = Color.Black
     )
     MoodMarkThemePalette.SUNSET -> MoodMarkColors(
+        background = Background,
+        backgroundSecondary = BackgroundSecondary,
+        glassSurface = GlassSurface,
+        glassBorder = GlassBorder,
+        primaryText = PrimaryText,
+        secondaryText = SecondaryText,
+        mutedText = MutedText,
+        artworkPlaceholder = Color(0xFF7C2D12).copy(alpha = 0.35f),
+        miniPlayerSurface = Color(0xFF431407).copy(alpha = 0.94f),
+        chipSelected = Color(0xFFF97316).copy(alpha = 0.25f),
+        chipUnselected = Color(0xFF431407).copy(alpha = 0.8f),
         primary = Color(0xFFF97316),
         secondary = Color(0xFFFDBA74),
         tertiary = Color(0xFFFACC15),

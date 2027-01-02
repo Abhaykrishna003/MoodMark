@@ -20,6 +20,8 @@ import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.abhaykrishna.moodmark.data.repository.PlaylistRepository
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,8 +38,11 @@ import com.abhaykrishna.moodmark.data.local.MoodMarkDatabase
 import com.abhaykrishna.moodmark.data.local.PlaylistEntity
 import com.abhaykrishna.moodmark.data.model.Song
 import com.abhaykrishna.moodmark.data.repository.FavoritesRepository
+import com.abhaykrishna.moodmark.data.repository.HistoryRepository
 import com.abhaykrishna.moodmark.data.repository.MomentsRepository
+import com.abhaykrishna.moodmark.data.repository.MusicClassifier
 import com.abhaykrishna.moodmark.data.repository.MusicRepository
+import com.abhaykrishna.moodmark.ui.theme.ThemePreferences
 import com.abhaykrishna.moodmark.playback.MusicPlayerManager
 import com.abhaykrishna.moodmark.playback.SleepTimerManager
 import com.abhaykrishna.moodmark.playback.TimeFitQueueGenerator
@@ -94,6 +99,12 @@ fun MoodMarkNavigation() {
         FavoritesRepository(database.favoriteDao())
     }
 
+    // Playlist repository
+    val playlistRepository = remember(database) {
+        PlaylistRepository(database.playlistDao())
+    }
+    val playlists by playlistRepository.getAllPlaylists().collectAsState(initial = emptyList())
+
     // Observe saved Moments
     val moments by momentsRepository
         .getAllMoments()
@@ -130,22 +141,82 @@ fun MoodMarkNavigation() {
     val coroutineScope = rememberCoroutineScope()
 
 
-    // Navigation states
-    var selectedTab by remember {
-        mutableStateOf(MoodMarkTab.LIBRARY)
+    // Navigation states (converted to rememberSaveable for rotation restoration)
+    var selectedTab by rememberSaveable {
+        mutableStateOf(MoodMarkTab.HOME)
     }
 
-    var selectedPlaylist by remember {
-        mutableStateOf<PlaylistEntity?>(null)
+    var libraryInitialTab by rememberSaveable {
+        mutableStateOf(0)
     }
 
-    var showListeningHistory by remember {
+    var selectedPlaylistId by rememberSaveable {
+        mutableStateOf<Long?>(null)
+    }
+    val selectedPlaylist = remember(playlists, selectedPlaylistId) {
+        selectedPlaylistId?.let { id -> playlists.firstOrNull { it.id == id } }
+    }
+
+    var showListeningHistory by rememberSaveable {
+        mutableStateOf(false)
+    }
+
+    var showListeningInsights by rememberSaveable {
         mutableStateOf(false)
     }
 
     // Complete music library
     var songs by remember {
         mutableStateOf<List<Song>>(emptyList())
+    }
+
+    // History repository
+    val historyRepo = remember(database) {
+        HistoryRepository(database.historyDao())
+    }
+    val historyRecords by historyRepo.getAllHistory().collectAsState(initial = emptyList())
+    val themePrefs = remember { ThemePreferences.getInstance(context) }
+
+    val recentlyPlayedSongs = remember(historyRecords, songs) {
+        val uniqueSongIds = mutableSetOf<Long>()
+        val result = mutableListOf<Song>()
+
+        for (item in historyRecords) {
+            if (uniqueSongIds.contains(item.songId)) continue
+            uniqueSongIds.add(item.songId)
+
+            val matchedSong = songs.firstOrNull { it.id == item.songId } ?: continue
+
+            if (themePrefs.isSongBlocked(matchedSong.id)) continue
+
+            val override = themePrefs.getSongMusicOverride(matchedSong.id)
+            val isM = override ?: matchedSong.isMusic
+
+            val isGenuine = MusicClassifier.isGenuineMusic(
+                title = matchedSong.title,
+                artist = matchedSong.artist,
+                album = matchedSong.album,
+                displayName = matchedSong.uri.lastPathSegment ?: "",
+                mimeType = "",
+                relativePath = "",
+                dataUriPath = matchedSong.uri.toString(),
+                isMusicFlag = isM,
+                duration = matchedSong.duration,
+                manualOverride = override
+            )
+
+            val isEligible = when (override) {
+                true -> true
+                false -> false
+                null -> isGenuine
+            }
+
+            if (isEligible) {
+                result.add(matchedSong)
+            }
+            if (result.size >= 10) break
+        }
+        result
     }
 
     // Convert saved FavoriteEntity objects into Song objects.
@@ -292,12 +363,16 @@ fun MoodMarkNavigation() {
 
 
     // Android Back button and swipe gesture
+    BackHandler(enabled = showListeningInsights) {
+        showListeningInsights = false
+    }
+
     BackHandler(enabled = showListeningHistory) {
         showListeningHistory = false
     }
 
-    BackHandler(enabled = selectedPlaylist != null) {
-        selectedPlaylist = null
+    BackHandler(enabled = selectedPlaylistId != null) {
+        selectedPlaylistId = null
     }
 
     BackHandler(enabled = showQueue) {
@@ -470,7 +545,37 @@ fun MoodMarkNavigation() {
                     .padding(bottom = if (currentSong != null) 150.dp else 90.dp)
             ) {
 
-                if (showListeningHistory) {
+                if (showListeningInsights) {
+                    val momentsRepo = remember(database) {
+                        MomentsRepository(database.momentDao())
+                    }
+                    val insightsRepo = remember(historyRepo, momentsRepo) {
+                        com.abhaykrishna.moodmark.data.analytics.ListeningInsightsRepository(
+                            historyRepository = historyRepo,
+                            momentsRepository = momentsRepo
+                        )
+                    }
+                    val viewModelStore = remember { androidx.lifecycle.ViewModelStore() }
+                    DisposableEffect(viewModelStore) {
+                        onDispose {
+                            viewModelStore.clear()
+                        }
+                    }
+                    val factory = remember(insightsRepo) {
+                        object : androidx.lifecycle.ViewModelProvider.Factory {
+                            @Suppress("UNCHECKED_CAST")
+                            override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T {
+                                return com.abhaykrishna.moodmark.data.analytics.ListeningInsightsViewModel(insightsRepo) as T
+                            }
+                        }
+                    }
+                    val insightsViewModel = androidx.lifecycle.ViewModelProvider(viewModelStore, factory)[com.abhaykrishna.moodmark.data.analytics.ListeningInsightsViewModel::class.java]
+
+                    com.abhaykrishna.moodmark.ui.screens.insights.ListeningInsightsScreen(
+                        viewModel = insightsViewModel,
+                        onBack = { showListeningInsights = false }
+                    )
+                } else if (showListeningHistory) {
 
                     ListeningHistoryScreen(
                         onSongClick = { song ->
@@ -485,7 +590,7 @@ fun MoodMarkNavigation() {
                         playlist = selectedPlaylist!!,
                         playerManager = playerManager,
                         allSongs = songs,
-                        onBack = { selectedPlaylist = null }
+                        onBack = { selectedPlaylistId = null }
                     )
 
                 } else {
@@ -497,12 +602,17 @@ fun MoodMarkNavigation() {
 
                             HomeScreen(
                                 songs = songs,
+                                recentlyPlayedSongs = recentlyPlayedSongs,
                                 moments = moments,
                                 onSongClick = { song ->
                                     playerManager.play(song)
                                 },
                                 onNavigateTab = { tab ->
                                     selectedTab = tab
+                                },
+                                onNavigateLibraryTab = { index ->
+                                    libraryInitialTab = index
+                                    selectedTab = MoodMarkTab.LIBRARY
                                 },
                                 onNavigateHistory = {
                                     showListeningHistory = true
@@ -527,14 +637,19 @@ fun MoodMarkNavigation() {
                             LibraryScreen(
                                 songs = songs,
                                 favoriteSongs = favoriteSongs,
+                                initialTab = libraryInitialTab,
                                 onSongClick = { song ->
                                     playerManager.play(song)
                                 },
                                 onPlaylistClick = { playlist ->
-                                    selectedPlaylist = playlist
+                                    selectedPlaylistId = playlist.id
                                 },
-                                onMusicOnlyChanged = { _ ->
-                                    playerManager.pruneQueueForMusicOnly()
+                                onMusicOnlyChanged = { musicOnlyEnabled ->
+                                    if (musicOnlyEnabled) {
+                                        playerManager.pruneQueueForMusicOnly()
+                                    } else {
+                                        playerManager.setPlaylist(songs)
+                                    }
                                 }
                             )
                         }
@@ -581,6 +696,12 @@ fun MoodMarkNavigation() {
                                         momentsRepository.updateMomentRelink(moment, null)
                                         Toast.makeText(context, "Relink cleared", Toast.LENGTH_SHORT).show()
                                     }
+                                },
+
+                                onUpdateMood = { moment, mood ->
+                                    coroutineScope.launch {
+                                        momentsRepository.updateMomentMood(moment, mood)
+                                    }
                                 }
                             )
                         }
@@ -591,6 +712,9 @@ fun MoodMarkNavigation() {
                             MoreScreen(
                                 onNavigateToHistory = {
                                     showListeningHistory = true
+                                },
+                                onNavigateToInsights = {
+                                    showListeningInsights = true
                                 }
                             )
                         }
@@ -673,12 +797,16 @@ fun MoodMarkNavigation() {
                             MoodMarkTab.entries.forEach { tab ->
 
                                 NavigationBarItem(
-                                    selected = selectedTab == tab && selectedPlaylist == null && !showListeningHistory,
+                                    selected = selectedTab == tab && selectedPlaylistId == null && !showListeningHistory && !showListeningInsights,
 
                                     onClick = {
+                                        if (tab == MoodMarkTab.LIBRARY) {
+                                            libraryInitialTab = 0
+                                        }
                                         selectedTab = tab
-                                        selectedPlaylist = null
+                                        selectedPlaylistId = null
                                         showListeningHistory = false
+                                        showListeningInsights = false
                                     },
 
                                     icon = {

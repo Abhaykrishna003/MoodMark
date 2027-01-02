@@ -23,6 +23,8 @@ An offline Android music player that remembers the moments inside your songs.
 
 Most players remember *which* song you played. MoodMark also lets you mark *the point in the song* that matters and write down why.
 
+---
+
 ## 📸 Screenshots
 
 <div align="center">
@@ -40,6 +42,8 @@ Most players remember *which* song you played. MoodMark also lets you mark *the 
 </table>
 </div>
 
+---
+
 ## ✨ Features
 
 | | Feature | What it does |
@@ -53,6 +57,28 @@ Most players remember *which* song you played. MoodMark also lets you mark *the 
 | 🎶 | **Music Only** | Filter out voice notes and recordings, with manual overrides |
 | 💾 | **Backup and restore** | Export Moments, favourites, playlists and history to a file |
 | 🎨 | **Themes** | Aura Violet, Ocean Blue, Forest Green, Rose and Sunset |
+
+### 📊 Listening Insights Dashboard
+- **Rolling Period Filters**: Analyze listening habits across **7 Days**, **30 Days**, **6 Months**, **1 Year**, and **All Time**.
+- **Overview Statistics**: Track total listening duration, recorded sessions count, and unique songs discovered.
+- **Top Rankings & Charts**: View Top 5 Songs, Top Artists, and a dynamic 7-day/period listening activity bar chart.
+- **Mood Distribution**: Monitor emotional connection to music through aggregated *Lifts Me* and *Calms Me* moment metrics.
+
+### 📑 Playlists & Queue Management
+- **Custom Playlists**: Create, rename, and delete playlists effortlessly.
+- **Manual Drag-and-Drop Reordering**: Persistent manual song ordering within playlists and queues backed by Room database storage.
+
+### 📖 MoodMark Moments (Musical Journal)
+- **Memory Capture**: Bookmark meaningful portions of any track instantly while listening, backed by Room database storage.
+- **Personal Notes & Mood Tags**: Attach persistent journal notes and session mood tags (*Lifts Me*, *Calms Me*) to timestamps.
+- **SAF Audio Relinking**: Relink moved or external audio files securely using Android's Storage Access Framework.
+
+### 🎧 Listening History & Intelligent Song Blocking
+- **Listening Statistics**: Session counts, total listening duration, and unique song tracking.
+- **Chronological Grouping**: Clean history logs grouped by date (*Today, Yesterday*) with completion status indicators and direct history playback.
+- **Not Now / Never**: Temporarily exclude unwanted tracks from automatic queues for 24 hours, or permanently block specific tracks.
+
+---
 
 ## 🏗 Architecture
 
@@ -71,9 +97,17 @@ flowchart TD
 
 **Stack:** Kotlin, Jetpack Compose, Material 3, Media3, Room, Coroutines and Flow.
 
+---
+
+## 🔒 Privacy & Offline-First Approach
+- **100% Local Storage**: All music playback, history, moments, and playlists remain securely on your device using Android Room Database.
+- **No Telemetry or Tracking**: MoodMark contains no analytics tracking, cloud data harvesting, or ad networks. Your musical memories are strictly private.
+
+---
+
 ## 🚀 Build
 
-Needs a recent Android Studio that supports Android Gradle Plugin 9.5.
+Needs a recent Android Studio that supports Android Gradle Plugin 9.5+.
 
 ```bash
 git clone https://github.com/Abhaykrishna003/MoodMark.git
@@ -82,15 +116,14 @@ cd MoodMark
 ./gradlew testDebugUnitTest
 ```
 
+---
+
 ## 🗺 Roadmap
 
-- [ ] Keep the queue intact across rotation and app restarts
-- [ ] Show the correct song while a Moment plays
-- [ ] Audio focus and headphone-disconnect handling
-- [ ] Moments with a start and end time
-- [ ] Saved mood tags (*Lifts Me*, *Calms Me*)
-- [ ] Reliable restore on a different phone
+See [ROADMAP.md](ROADMAP.md) for upcoming milestones and planned version expansions.
 
-## 👤 Author
+---
 
-Built by [Abhaykrishna](https://github.com/Abhaykrishna003).
+## 👤 Author & License
+
+Built by [Abhaykrishna](https://github.com/Abhaykrishna003). This project is prepared for public release and personal use.

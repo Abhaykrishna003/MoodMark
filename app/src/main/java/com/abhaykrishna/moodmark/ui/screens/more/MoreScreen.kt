@@ -13,6 +13,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Insights
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -22,27 +23,29 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.abhaykrishna.moodmark.data.local.MoodMarkDatabase
 import com.abhaykrishna.moodmark.data.model.Song
 import com.abhaykrishna.moodmark.data.repository.BackupRepository
 import com.abhaykrishna.moodmark.ui.components.BlockedSongsDialog
 import com.abhaykrishna.moodmark.ui.components.GlassCard
+import com.abhaykrishna.moodmark.ui.components.MoodMarkButton
 import com.abhaykrishna.moodmark.ui.components.ThemeSelectionDialog
 import com.abhaykrishna.moodmark.ui.theme.LocalMoodMarkColors
 import com.abhaykrishna.moodmark.ui.theme.LocalThemeController
+import com.abhaykrishna.moodmark.ui.theme.MoodMarkTypography
 import kotlinx.coroutines.launch
 
 @Composable
 fun MoreScreen(
     songs: List<Song> = emptyList(),
-    onNavigateToHistory: () -> Unit = {}
+    onNavigateToHistory: () -> Unit = {},
+    onNavigateToInsights: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val themeController = LocalThemeController.current
-    val secondaryColor = LocalMoodMarkColors.current.secondary
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val colors = LocalMoodMarkColors.current
+
     val database = remember { MoodMarkDatabase.getDatabase(context) }
     val backupRepo = remember {
         BackupRepository(
@@ -90,6 +93,7 @@ fun MoreScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(colors.background)
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
                 .padding(bottom = 160.dp),
@@ -97,8 +101,8 @@ fun MoreScreen(
         ) {
             Text(
                 text = "More",
-                style = MaterialTheme.typography.headlineLarge,
-                color = MaterialTheme.colorScheme.onBackground
+                style = MoodMarkTypography.screenTitle,
+                color = colors.primaryText
             )
 
             // APPEARANCE & THEME PREFERENCE ROW (Compact Settings Preference Style)
@@ -118,7 +122,7 @@ fun MoreScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         Surface(
-                            color = primaryColor.copy(alpha = 0.15f),
+                            color = colors.primary.copy(alpha = 0.15f),
                             shape = CircleShape,
                             modifier = Modifier.size(38.dp)
                         ) {
@@ -126,7 +130,7 @@ fun MoreScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Palette,
                                     contentDescription = null,
-                                    tint = primaryColor,
+                                    tint = colors.primary,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -135,28 +139,26 @@ fun MoreScreen(
                         Column {
                             Text(
                                 text = "Theme & Colours",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
+                                style = MoodMarkTypography.songTitle,
+                                color = colors.primaryText
                             )
                             Spacer(modifier = Modifier.height(1.dp))
                             Text(
                                 text = themeController.currentPalette.title,
-                                color = secondaryColor,
-                                fontSize = 12.sp
+                                style = MoodMarkTypography.artistName,
+                                color = colors.secondaryText
                             )
                         }
                     }
 
                     Surface(
-                        color = primaryColor.copy(alpha = 0.2f),
+                        color = colors.primary.copy(alpha = 0.2f),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
                             text = "Change",
-                            color = primaryColor,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
+                            style = MoodMarkTypography.label,
+                            color = colors.primary,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                         )
                     }
@@ -195,15 +197,14 @@ fun MoreScreen(
                         Column {
                             Text(
                                 text = "Blocked Songs",
-                                color = Color.White,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 15.sp
+                                style = MoodMarkTypography.songTitle,
+                                color = colors.primaryText
                             )
                             Spacer(modifier = Modifier.height(1.dp))
                             Text(
                                 text = "Manage 'Not Now' and 'Never' blocked tracks.",
-                                color = secondaryColor,
-                                fontSize = 12.sp
+                                style = MoodMarkTypography.artistName,
+                                color = colors.secondaryText
                             )
                         }
                     }
@@ -211,7 +212,59 @@ fun MoreScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                         contentDescription = "Open Blocked Songs",
-                        tint = primaryColor
+                        tint = colors.primary
+                    )
+                }
+            }
+
+            // LISTENING INSIGHTS ROW
+            GlassCard(
+                onClick = onNavigateToInsights
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Surface(
+                            color = colors.tertiary.copy(alpha = 0.15f),
+                            shape = CircleShape,
+                            modifier = Modifier.size(38.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Insights,
+                                    contentDescription = null,
+                                    tint = colors.tertiary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Column {
+                            Text(
+                                text = "Listening Insights",
+                                style = MoodMarkTypography.songTitle,
+                                color = colors.primaryText
+                            )
+                            Spacer(modifier = Modifier.height(1.dp))
+                            Text(
+                                text = "Visualize listening habits, top tracks, and mood trends.",
+                                style = MoodMarkTypography.artistName,
+                                color = colors.secondaryText
+                            )
+                        }
+                    }
+
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Open Insights",
+                        tint = colors.primary
                     )
                 }
             }
@@ -227,20 +280,20 @@ fun MoreScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Listening History",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = secondaryColor
+                            style = MoodMarkTypography.sectionHeading,
+                            color = colors.secondaryText
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
                             text = "View your recent listening history and playback duration.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            style = MoodMarkTypography.artistName,
+                            color = colors.primaryText
                         )
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                         contentDescription = "Open History",
-                        tint = primaryColor
+                        tint = colors.primary
                     )
                 }
             }
@@ -248,72 +301,66 @@ fun MoreScreen(
             GlassCard {
                 Text(
                     text = "Backup & Restore",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = primaryColor
+                    style = MoodMarkTypography.sectionHeading,
+                    color = colors.primary
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "Safely back up or restore your MoodMark data (Moments, History, Favourites, and Playlists).",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MoodMarkTypography.artistName,
+                    color = colors.primaryText
                 )
-                Spacer(modifier = Modifier.height(10.dp))
+                Spacer(modifier = Modifier.height(12.dp))
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Button(
+                    MoodMarkButton(
+                        text = "Export Backup",
                         onClick = {
                             val timestamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.getDefault()).format(java.util.Date())
                             createDocumentLauncher.launch("moodmark_backup_$timestamp.json")
                         },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                        shape = RoundedCornerShape(16.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Text("Export Backup", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
+                        isPrimary = true
+                    )
 
-                    Button(
+                    MoodMarkButton(
+                        text = "Restore Backup",
                         onClick = {
                             openDocumentLauncher.launch(arrayOf("application/json", "*/*"))
                         },
                         modifier = Modifier.weight(1f),
-                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        shape = RoundedCornerShape(16.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp)
-                    ) {
-                        Text("Restore Backup", color = secondaryColor, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                    }
+                        isPrimary = false
+                    )
                 }
             }
 
             GlassCard {
                 Text(
                     text = "MoodMark Player",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = primaryColor
+                    style = MoodMarkTypography.sectionHeading,
+                    color = colors.primary
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "Version 1.0\nPremium futuristic glassmorphism offline music player inspired by Echo Music.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MoodMarkTypography.artistName,
+                    color = colors.primaryText
                 )
             }
 
             GlassCard {
                 Text(
                     text = "Tagline",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.secondary
+                    style = MoodMarkTypography.sectionHeading,
+                    color = colors.secondary
                 )
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = "\"Music that stays with your life.\"",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurface
+                    style = MoodMarkTypography.artistName,
+                    color = colors.primaryText
                 )
             }
         }
@@ -325,7 +372,7 @@ fun MoreScreen(
                     .background(Color.Black.copy(alpha = 0.5f)),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = primaryColor)
+                CircularProgressIndicator(color = colors.primary)
             }
         }
     }
@@ -349,15 +396,15 @@ fun MoreScreen(
                 showRestoreConfirmDialog = false
                 pendingRestoreUri = null
             },
-            containerColor = Color(0xFF171020),
+            containerColor = colors.glassSurface,
             title = {
-                Text("Restore Backup", color = Color.White, fontWeight = FontWeight.Bold)
+                Text("Restore Backup", style = MoodMarkTypography.sectionHeading, color = colors.primaryText)
             },
             text = {
                 Text(
                     text = "Restoring a backup will replace all existing MoodMark application data (moments, favorites, playlists, and listening history). Your music files will remain untouched. Do you wish to proceed?",
-                    color = Color(0xFFB9B1C9),
-                    fontSize = 14.sp
+                    style = MoodMarkTypography.artistName,
+                    color = colors.secondaryText
                 )
             },
             confirmButton = {
@@ -379,10 +426,10 @@ fun MoreScreen(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
                     shape = RoundedCornerShape(16.dp)
                 ) {
-                    Text("Restore", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Restore", style = MoodMarkTypography.label, color = colors.onPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -390,7 +437,7 @@ fun MoreScreen(
                     showRestoreConfirmDialog = false
                     pendingRestoreUri = null
                 }) {
-                    Text("Cancel", color = Color(0xFFB9B1C9))
+                    Text("Cancel", style = MoodMarkTypography.label, color = colors.secondaryText)
                 }
             }
         )

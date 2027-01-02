@@ -5,7 +5,6 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -33,9 +32,12 @@ import androidx.compose.ui.unit.sp
 import com.abhaykrishna.moodmark.data.local.MomentEntity
 import com.abhaykrishna.moodmark.data.model.Song
 import com.abhaykrishna.moodmark.playback.validateAudioUri
+import com.abhaykrishna.moodmark.ui.components.GlassCard
+import com.abhaykrishna.moodmark.ui.components.MoodMarkChip
 import com.abhaykrishna.moodmark.ui.components.OpenAudioDocument
 import com.abhaykrishna.moodmark.ui.components.SongArtwork
 import com.abhaykrishna.moodmark.ui.theme.LocalMoodMarkColors
+import com.abhaykrishna.moodmark.ui.theme.MoodMarkTypography
 import kotlinx.coroutines.launch
 
 private fun formatDuration(ms: Long): String {
@@ -53,7 +55,8 @@ fun MomentsScreen(
     onDeleteMoment: (MomentEntity) -> Unit,
     onUpdateNote: (MomentEntity, String) -> Unit = { _, _ -> },
     onRelinkMoment: (MomentEntity, String) -> Unit = { _, _ -> },
-    onClearRelink: (MomentEntity) -> Unit = {}
+    onClearRelink: (MomentEntity) -> Unit = {},
+    onUpdateMood: (MomentEntity, String) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
@@ -63,12 +66,7 @@ fun MomentsScreen(
     var relinkingMoment by remember { mutableStateOf<MomentEntity?>(null) }
     var isVerifyingUri by remember { mutableStateOf(false) }
 
-    // Lightweight UI state for session mood tags ("Lifts Me", "Calms Me")
-    val momentMoods = remember { mutableStateMapOf<Long, String>() }
-
-    val primaryColor = MaterialTheme.colorScheme.primary
-    val secondaryColor = LocalMoodMarkColors.current.secondary
-    val tertiaryColor = LocalMoodMarkColors.current.tertiary
+    val colors = LocalMoodMarkColors.current
 
     val openAudioLauncher = rememberLauncherForActivityResult(
         contract = OpenAudioDocument()
@@ -115,29 +113,26 @@ fun MomentsScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color(0xFF0B0912))
+                .background(colors.background)
                 .padding(20.dp)
         ) {
-
             Text(
                 text = "Musical Journal",
-                color = tertiaryColor,
-                style = MaterialTheme.typography.headlineMedium,
-                fontWeight = FontWeight.Bold
+                style = MoodMarkTypography.screenTitle,
+                color = colors.tertiary
             )
 
             Spacer(modifier = Modifier.height(4.dp))
 
             Text(
                 text = "Moments captured in time & memory.",
-                color = Color(0xFFB9B1C9),
-                style = MaterialTheme.typography.bodyMedium
+                style = MoodMarkTypography.artistName,
+                color = colors.secondaryText
             )
 
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             if (moments.isEmpty()) {
-
                 Box(
                     modifier = Modifier.fillMaxSize(),
                     contentAlignment = Alignment.Center
@@ -147,7 +142,7 @@ fun MomentsScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Surface(
-                            color = Color(0xFF211B2D),
+                            color = colors.glassSurface,
                             shape = CircleShape,
                             modifier = Modifier.size(72.dp)
                         ) {
@@ -155,7 +150,7 @@ fun MomentsScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.MusicNote,
                                     contentDescription = null,
-                                    tint = tertiaryColor,
+                                    tint = colors.tertiary,
                                     modifier = Modifier.size(36.dp)
                                 )
                             }
@@ -163,25 +158,22 @@ fun MomentsScreen(
 
                         Text(
                             text = "No Moments recorded yet",
-                            color = Color.White,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
+                            style = MoodMarkTypography.sectionHeading,
+                            color = colors.primaryText
                         )
 
                         Text(
                             text = "Bookmark meaningful parts while listening to your music.",
-                            color = Color(0xFF817990),
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MoodMarkTypography.artistName,
+                            color = colors.mutedText,
                             modifier = Modifier.padding(horizontal = 24.dp),
                             textAlign = androidx.compose.ui.text.style.TextAlign.Center
                         )
                     }
                 }
-
             } else {
-
                 LazyColumn(
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
                     contentPadding = PaddingValues(bottom = 140.dp)
                 ) {
                     items(
@@ -204,37 +196,32 @@ fun MomentsScreen(
                             )
                         }
 
-                        val currentMood = momentMoods[moment.id]
+                        val currentMood = moment.moodTag
 
-                        Card(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(22.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = Color(0xFF1B1525)
-                            ),
-                            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
-                        ) {
+                        GlassCard {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(18.dp)
+                                    .padding(2.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                // Header row: Artwork + Title/Artist + Overflow Menu
+                                // SECTION A – SONG INFORMATION (Compact horizontal layout)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.Top,
+                                    verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     SongArtwork(
                                         song = song,
-                                        modifier = Modifier.size(52.dp),
+                                        modifier = Modifier.size(64.dp),
                                         cornerRadius = 12
                                     )
 
-                                    Spacer(modifier = Modifier.width(14.dp))
+                                    Spacer(modifier = Modifier.width(12.dp))
 
                                     Column(
-                                        modifier = Modifier.weight(1f)
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(2.dp)
                                     ) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -242,10 +229,9 @@ fun MomentsScreen(
                                         ) {
                                             Text(
                                                 text = moment.songTitle,
-                                                color = Color.White,
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 16.sp,
-                                                maxLines = 1,
+                                                style = MoodMarkTypography.songTitle,
+                                                color = colors.primaryText,
+                                                maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f, fill = false)
                                             )
@@ -265,12 +251,12 @@ fun MomentsScreen(
                                                 }
                                             } else if (hasReplacement) {
                                                 Surface(
-                                                    color = primaryColor.copy(alpha = 0.2f),
+                                                    color = colors.primary.copy(alpha = 0.2f),
                                                     shape = RoundedCornerShape(6.dp)
                                                 ) {
                                                     Text(
                                                         text = "Relinked",
-                                                        color = secondaryColor,
+                                                        color = colors.secondaryText,
                                                         fontSize = 10.sp,
                                                         fontWeight = FontWeight.Bold,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -279,40 +265,30 @@ fun MomentsScreen(
                                             }
                                         }
 
-                                        Spacer(modifier = Modifier.height(2.dp))
-
                                         Text(
                                             text = moment.artist,
-                                            color = Color(0xFFB9B1C9),
-                                            fontSize = 13.sp,
+                                            style = MoodMarkTypography.artistName,
+                                            color = colors.secondaryText,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
 
-                                        Spacer(modifier = Modifier.height(6.dp))
+                                        Spacer(modifier = Modifier.height(2.dp))
 
-                                        // Mood Tags ("Lifts Me", "Calms Me")
+                                        // Mood Chips below metadata
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             listOf("Lifts Me", "Calms Me").forEach { mood ->
                                                 val isTagSelected = currentMood == mood
-                                                Surface(
-                                                    color = if (isTagSelected) tertiaryColor.copy(alpha = 0.25f) else Color(0xFF2E2240),
-                                                    shape = RoundedCornerShape(8.dp),
-                                                    modifier = Modifier.clickable {
-                                                        momentMoods[moment.id] = if (isTagSelected) "" else mood
+                                                MoodMarkChip(
+                                                    text = mood,
+                                                    selected = isTagSelected,
+                                                    onClick = {
+                                                        onUpdateMood(moment, if (isTagSelected) "" else mood)
                                                     }
-                                                ) {
-                                                    Text(
-                                                        text = mood,
-                                                        color = if (isTagSelected) tertiaryColor else Color(0xFFB9B1C9),
-                                                        fontSize = 11.sp,
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                    )
-                                                }
+                                                )
                                             }
                                         }
                                     }
@@ -325,18 +301,18 @@ fun MomentsScreen(
                                             Icon(
                                                 imageVector = Icons.Rounded.MoreVert,
                                                 contentDescription = "Options",
-                                                tint = Color(0xFFB9B1C9)
+                                                tint = colors.secondaryText
                                             )
                                         }
 
                                         DropdownMenu(
                                             expanded = showMenu,
                                             onDismissRequest = { showMenu = false },
-                                            containerColor = Color(0xFF211B2D)
+                                            containerColor = colors.glassSurface
                                         ) {
                                             DropdownMenuItem(
-                                                text = { Text("Edit Note", color = Color.White) },
-                                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = secondaryColor) },
+                                                text = { Text("Edit Note", style = MoodMarkTypography.label, color = colors.primaryText) },
+                                                leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, tint = colors.secondaryText) },
                                                 onClick = {
                                                     showMenu = false
                                                     noteInput = moment.note
@@ -344,8 +320,8 @@ fun MomentsScreen(
                                                 }
                                             )
                                             DropdownMenuItem(
-                                                text = { Text("Relink Song", color = Color.White) },
-                                                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = secondaryColor) },
+                                                text = { Text("Relink Song", style = MoodMarkTypography.label, color = colors.primaryText) },
+                                                leadingIcon = { Icon(Icons.Rounded.Link, contentDescription = null, tint = colors.secondaryText) },
                                                 onClick = {
                                                     showMenu = false
                                                     relinkingMoment = moment
@@ -354,8 +330,8 @@ fun MomentsScreen(
                                             )
                                             if (hasReplacement) {
                                                 DropdownMenuItem(
-                                                    text = { Text("Clear Relink", color = tertiaryColor) },
-                                                    leadingIcon = { Icon(Icons.Rounded.LinkOff, contentDescription = null, tint = tertiaryColor) },
+                                                    text = { Text("Clear Relink", style = MoodMarkTypography.label, color = colors.tertiary) },
+                                                    leadingIcon = { Icon(Icons.Rounded.LinkOff, contentDescription = null, tint = colors.tertiary) },
                                                     onClick = {
                                                         showMenu = false
                                                         onClearRelink(moment)
@@ -363,7 +339,7 @@ fun MomentsScreen(
                                                 )
                                             }
                                             DropdownMenuItem(
-                                                text = { Text("Delete Moment", color = Color(0xFFFF6B6B)) },
+                                                text = { Text("Delete Moment", style = MoodMarkTypography.label, color = Color(0xFFFF6B6B)) },
                                                 leadingIcon = { Icon(Icons.Rounded.Delete, contentDescription = null, tint = Color(0xFFFF6B6B)) },
                                                 onClick = {
                                                     showMenu = false
@@ -374,76 +350,74 @@ fun MomentsScreen(
                                     }
                                 }
 
-                                Spacer(modifier = Modifier.height(14.dp))
-
-                                // Timestamp & Primary Play Button Row
+                                // SECTION B – TIMESTAMP AND PLAY (Horizontal row)
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Surface(
-                                        color = Color(0xFF33264D).copy(alpha = 0.6f),
-                                        shape = RoundedCornerShape(10.dp)
+                                        color = colors.glassSurface.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(8.dp)
                                     ) {
                                         Text(
                                             text = "⏱ Moment at ${formatDuration(moment.position)}",
-                                            color = tertiaryColor,
-                                            fontSize = 12.sp,
+                                            style = MoodMarkTypography.label,
+                                            color = colors.tertiary,
                                             fontWeight = FontWeight.Bold,
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                         )
                                     }
 
                                     Button(
                                         onClick = { onPlayMoment(moment) },
-                                        colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
-                                        shape = RoundedCornerShape(16.dp),
-                                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
+                                        shape = RoundedCornerShape(14.dp),
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        modifier = Modifier.height(36.dp)
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.PlayArrow,
                                             contentDescription = "Play",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = colors.onPrimary,
+                                            modifier = Modifier.size(16.dp)
                                         )
-                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
                                         Text(
                                             text = "Play",
-                                            color = Color.White,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp
+                                            style = MoodMarkTypography.label,
+                                            color = colors.onPrimary,
+                                            fontWeight = FontWeight.Bold
                                         )
                                     }
                                 }
 
-                                // Personal Note Section (Journal Entry Style)
+                                // SECTION C – JOURNAL NOTE (Distinct dark glass note container)
                                 if (moment.note.isNotBlank()) {
-                                    Spacer(modifier = Modifier.height(14.dp))
                                     Surface(
-                                        color = Color(0xFF120E1A),
-                                        shape = RoundedCornerShape(14.dp),
+                                        color = colors.backgroundSecondary,
+                                        shape = RoundedCornerShape(12.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Row(
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(14.dp),
+                                                .padding(10.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Box(
                                                 modifier = Modifier
                                                     .width(3.dp)
-                                                    .height(32.dp)
-                                                    .background(primaryColor, RoundedCornerShape(2.dp))
+                                                    .height(26.dp)
+                                                    .background(colors.primary, RoundedCornerShape(2.dp))
                                             )
-                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Spacer(modifier = Modifier.width(10.dp))
                                             Text(
                                                 text = "\"${moment.note}\"",
-                                                color = Color(0xFFE2D9F3),
-                                                fontSize = 13.sp,
+                                                style = MoodMarkTypography.artistName,
+                                                color = colors.primaryText,
                                                 fontStyle = FontStyle.Italic,
-                                                lineHeight = 18.sp,
+                                                lineHeight = 16.sp,
                                                 modifier = Modifier.weight(1f)
                                             )
                                         }
@@ -463,7 +437,7 @@ fun MomentsScreen(
                     .background(Color.Black.copy(alpha = 0.5f)),
                 contentAlignment = Alignment.Center
             ) {
-                CircularProgressIndicator(color = primaryColor)
+                CircularProgressIndicator(color = colors.primary)
             }
         }
     }
@@ -471,27 +445,28 @@ fun MomentsScreen(
     if (editingMoment != null) {
         AlertDialog(
             onDismissRequest = { editingMoment = null },
-            containerColor = Color(0xFF171020),
-            title = { Text("Personal Journal Memory", color = Color.White, fontWeight = FontWeight.Bold) },
+            containerColor = colors.glassSurface,
+            title = { Text("Personal Journal Memory", style = MoodMarkTypography.sectionHeading, color = colors.primaryText) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Note for '${editingMoment!!.songTitle}'",
-                        color = Color(0xFFB9B1C9),
-                        fontSize = 13.sp
+                        style = MoodMarkTypography.artistName,
+                        color = colors.secondaryText
                     )
                     OutlinedTextField(
                         value = noteInput,
                         onValueChange = { noteInput = it },
-                        placeholder = { Text("Write your memory or note...", color = Color(0xFF817990)) },
+                        placeholder = { Text("Write your memory or note...", style = MoodMarkTypography.artistName, color = colors.mutedText) },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(130.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = primaryColor,
-                            unfocusedBorderColor = Color(0xFF33264D),
-                            focusedTextColor = Color.White,
-                            unfocusedTextColor = Color.White
+                            focusedBorderColor = colors.primary,
+                            unfocusedBorderColor = colors.glassBorder,
+                            focusedTextColor = colors.primaryText,
+                            unfocusedTextColor = colors.primaryText,
+                            cursorColor = colors.primary
                         )
                     )
                 }
@@ -506,7 +481,7 @@ fun MomentsScreen(
                                 onUpdateNote(target, "")
                             }
                         ) {
-                            Text("Clear Note", color = tertiaryColor)
+                            Text("Clear Note", style = MoodMarkTypography.label, color = colors.tertiary)
                         }
                     }
                     Button(
@@ -516,16 +491,16 @@ fun MomentsScreen(
                             editingMoment = null
                             onUpdateNote(target, updatedNote)
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = primaryColor),
+                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary),
                         shape = RoundedCornerShape(16.dp)
                     ) {
-                        Text("Save", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Save", style = MoodMarkTypography.label, color = colors.onPrimary, fontWeight = FontWeight.Bold)
                     }
                 }
             },
             dismissButton = {
                 TextButton(onClick = { editingMoment = null }) {
-                    Text("Cancel", color = Color(0xFFB9B1C9))
+                    Text("Cancel", style = MoodMarkTypography.label, color = colors.secondaryText)
                 }
             }
         )

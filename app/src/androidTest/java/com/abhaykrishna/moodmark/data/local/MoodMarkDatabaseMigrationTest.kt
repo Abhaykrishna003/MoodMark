@@ -348,9 +348,9 @@ class MoodMarkDatabaseMigrationTest {
     }
 
     @Test
-    fun testRoomMigrationBuilder6To7() {
+    fun testRoomMigrationBuilder6To8() {
         val context = ApplicationProvider.getApplicationContext<Context>()
-        val dbFile = File(context.cacheDir, "room-migration-6-7.db")
+        val dbFile = File(context.cacheDir, "room-migration-6-8.db")
         if (dbFile.exists()) dbFile.delete()
 
         // Create v6 db with complete realistic schema matching all entities
@@ -434,6 +434,18 @@ class MoodMarkDatabaseMigrationTest {
                         )
                         """.trimIndent()
                     )
+                    db.execSQL(
+                        """
+                        CREATE INDEX IF NOT EXISTS index_listening_history_playedAt 
+                        ON listening_history(playedAt)
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        """
+                        CREATE INDEX IF NOT EXISTS index_listening_history_songId 
+                        ON listening_history(songId)
+                        """.trimIndent()
+                    )
                 }
                 override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
             })
@@ -449,13 +461,13 @@ class MoodMarkDatabaseMigrationTest {
         v6Db.execSQL("INSERT INTO listening_history (songId, songTitle, artist, albumId, songUri, duration, playedAt, actualPlayTimeMs, completedPlay) VALUES (101, 'Song 1', 'Artist 1', 1, 'uri:1', 200, 1500, 180, 1)")
         v6Db.close()
 
-        // Open using Room.databaseBuilder with MIGRATION_6_7 registered
+        // Open using Room.databaseBuilder with complete migration path (MIGRATION_6_7 and MIGRATION_7_8) registered
         val db = Room.databaseBuilder(context, MoodMarkDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(MoodMarkDatabase.MIGRATION_6_7)
+            .addMigrations(MoodMarkDatabase.MIGRATION_6_7, MoodMarkDatabase.MIGRATION_7_8)
             .allowMainThreadQueries()
             .build()
 
-        // Validate complete schema and data integrity
+        // Validate complete schema and data integrity, including default moodTag and intact notes / relinkedUri
         val moments = runBlocking { db.momentDao().getAllMomentsList() }
         assertEquals(2, moments.size)
 
@@ -469,6 +481,7 @@ class MoodMarkDatabaseMigrationTest {
         assertEquals(2000L, m2.createdAt)
         assertEquals("Note 2", m2.note)
         assertNull(m2.relinkedUri)
+        assertEquals("", m2.moodTag)
 
         val m1 = moments.find { it.id == 1L }!!
         assertEquals(101L, m1.songId)
@@ -480,6 +493,7 @@ class MoodMarkDatabaseMigrationTest {
         assertEquals(1000L, m1.createdAt)
         assertEquals("Note 1", m1.note)
         assertNull(m1.relinkedUri)
+        assertEquals("", m1.moodTag)
 
         val favorites = runBlocking { db.favoriteDao().getAllFavoritesList() }
         assertEquals(1, favorites.size)
@@ -490,6 +504,69 @@ class MoodMarkDatabaseMigrationTest {
         assertEquals("Playlist 1", playlists[0].name)
 
         db.close()
+        dbFile.delete()
+    }
+
+    @Test
+    fun testMigration7To8() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(context.cacheDir, "migration-7-8-test.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val factory = FrameworkSQLiteOpenHelperFactory()
+        val configV7 = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.absolutePath)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(7) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL(
+                        """
+                        CREATE TABLE IF NOT EXISTS moments (
+                            id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                            songId INTEGER NOT NULL,
+                            songTitle TEXT NOT NULL,
+                            artist TEXT NOT NULL,
+                            albumId INTEGER NOT NULL,
+                            songUri TEXT NOT NULL,
+                            position INTEGER NOT NULL,
+                            createdAt INTEGER NOT NULL,
+                            note TEXT NOT NULL DEFAULT '',
+                            relinkedUri TEXT
+                        )
+                        """.trimIndent()
+                    )
+                }
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+            })
+            .build()
+
+        val helperV7 = factory.create(configV7)
+        val v7Db = helperV7.writableDatabase
+        v7Db.execSQL("INSERT INTO moments (id, songId, songTitle, artist, albumId, songUri, position, createdAt, note, relinkedUri) VALUES (1, 101, 'Moment 1', 'Artist 1', 1, 'uri:1', 5000, 1000, 'Note 1', 'content://relinked/1')")
+        v7Db.close()
+
+        val configV8 = androidx.sqlite.db.SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.absolutePath)
+            .callback(object : androidx.sqlite.db.SupportSQLiteOpenHelper.Callback(8) {
+                override fun onCreate(db: androidx.sqlite.db.SupportSQLiteDatabase) {}
+                override fun onUpgrade(db: androidx.sqlite.db.SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) {
+                    if (oldVersion == 7 && newVersion == 8) {
+                        MoodMarkDatabase.MIGRATION_7_8.migrate(db)
+                    }
+                }
+            })
+            .build()
+
+        val helperV8 = factory.create(configV8)
+        val migratedDb = helperV8.writableDatabase
+
+        val cursor = migratedDb.query("SELECT * FROM moments WHERE id = 1")
+        assertTrue(cursor.moveToFirst())
+        assertEquals("Note 1", cursor.getString(cursor.getColumnIndexOrThrow("note")))
+        assertEquals("content://relinked/1", cursor.getString(cursor.getColumnIndexOrThrow("relinkedUri")))
+        assertEquals("", cursor.getString(cursor.getColumnIndexOrThrow("moodTag")))
+        cursor.close()
+
+        migratedDb.close()
         dbFile.delete()
     }
 }

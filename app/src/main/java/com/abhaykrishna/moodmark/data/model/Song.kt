@@ -11,8 +11,9 @@ data class Song(
     val duration: Long,
     val uri: Uri,
     val dateAdded: Long = 0L,
-    val isMusic: Boolean = true
+    val isMusic: Boolean = true,
+    val customArtworkUri: Uri? = null
 ) {
     val albumArtUri: Uri
-        get() = Uri.parse("content://media/external/audio/albumart/$albumId")
+        get() = customArtworkUri ?: Uri.parse("content://media/external/audio/albumart/$albumId")
 }

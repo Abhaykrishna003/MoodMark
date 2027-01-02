@@ -136,4 +136,43 @@ class MomentsRepositoryTest {
         assertEquals(5000L, cleared.createdAt)
         assertEquals("Important Note", cleared.note)
     }
+
+    @Test
+    fun testUpdateAndClearMoodTag() = runBlocking {
+        val moment = MomentEntity(
+            songId = 30L,
+            songTitle = "Mood Song",
+            artist = "Artist",
+            albumId = 300L,
+            songUri = "content://media/30",
+            position = 2000L,
+            createdAt = 1000L,
+            note = "Test Note",
+            relinkedUri = "content://relinked/30",
+            moodTag = ""
+        )
+        database.momentDao().insertMoment(moment)
+        var savedMoments = repository.getAllMoments().first()
+        val saved = savedMoments[0]
+
+        assertEquals("", saved.moodTag)
+        assertEquals("Test Note", saved.note)
+        assertEquals("content://relinked/30", saved.relinkedUri)
+
+        // 1. Update moodTag and verify preservation of note and relinkedUri
+        repository.updateMomentMood(saved, "Lifts Me")
+        savedMoments = repository.getAllMoments().first()
+        val updated = savedMoments[0]
+        assertEquals("Lifts Me", updated.moodTag)
+        assertEquals("Test Note", updated.note)
+        assertEquals("content://relinked/30", updated.relinkedUri)
+
+        // 2. Clear moodTag (set to "") and verify
+        repository.updateMomentMood(updated, "")
+        savedMoments = repository.getAllMoments().first()
+        val cleared = savedMoments[0]
+        assertEquals("", cleared.moodTag)
+        assertEquals("Test Note", cleared.note)
+        assertEquals("content://relinked/30", cleared.relinkedUri)
+    }
 }

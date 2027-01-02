@@ -53,6 +53,7 @@ class BackupRepository(
                                 put("createdAt", m.createdAt)
                                 put("note", m.note)
                                 put("relinkedUri", m.relinkedUri ?: JSONObject.NULL)
+                                put("moodTag", m.moodTag)
                             })
                         }
                     })
@@ -246,6 +247,19 @@ class BackupRepository(
                     null
                 }
 
+                val moodTag = if (obj.has("moodTag") && !obj.isNull("moodTag")) {
+                    val mVal = obj.get("moodTag")
+                    if (mVal !is String) {
+                        return@withContext Result.failure(IllegalArgumentException("moodTag must be a string"))
+                    }
+                    if (mVal != "" && mVal != "Lifts Me" && mVal != "Calms Me") {
+                        return@withContext Result.failure(IllegalArgumentException("Invalid moodTag value: $mVal"))
+                    }
+                    mVal
+                } else {
+                    ""
+                }
+
                 val songTitle = validateString(obj, "songTitle")
                 val artist = validateString(obj, "artist")
                 val songUri = validateString(obj, "songUri")
@@ -255,7 +269,7 @@ class BackupRepository(
                 if (songId <= 0 || albumId < 0 || position < 0 || createdAt <= 0 || songTitle.isBlank() || artist.isBlank() || songUri.isBlank()) {
                     return@withContext Result.failure(IllegalArgumentException("Invalid values in moment record at index $i"))
                 }
-                momentsList.add(MomentEntity(id = id, songId = songId, songTitle = songTitle, artist = artist, albumId = albumId, songUri = songUri, position = position, createdAt = createdAt, note = note, relinkedUri = relinkedUri))
+                momentsList.add(MomentEntity(id = id, songId = songId, songTitle = songTitle, artist = artist, albumId = albumId, songUri = songUri, position = position, createdAt = createdAt, note = note, relinkedUri = relinkedUri, moodTag = moodTag))
             }
 
             val favoritesList = mutableListOf<FavoriteEntity>()
